@@ -26,7 +26,7 @@ This file tracks progress across sessions on the `revamp` branch. Legacy 2020 co
 - [x] **Milestone 2 — Modern Web UI (Multi-Month Grid)**
   - Replace `client/` with Vite + React 19 + TypeScript + Tailwind CSS.
   - Search/filter bar (persisted in `localStorage`), color-coded Multi-Month Calendar Grid + Legend, and Flight/Segment detail drawer.
-- [ ] **Milestone 3 — Core Engine Abstraction & CLI**
+- [x] **Milestone 3 — Core Engine Abstraction & CLI**
   - Port `Query`, `Segment`, `Flight`, `Award`, `BookingClass`, `Results`, `Config` to TypeScript.
   - Playwright `Engine` & `Searcher` with persistent `userDataDir` profiles, interactive `auth` lifecycle, and XHR/JSON interception helpers.
   - CLI (`auth`, `search`, `parse`, `stats`, `cleanup`, `server`) + `mock` engine end-to-end tests.

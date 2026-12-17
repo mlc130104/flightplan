@@ -2,8 +2,9 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { DateTime } from 'luxon'
 import { z } from 'zod'
 
-import { AIRCRAFT, AIRLINES, CABINS, ENGINES } from '../config/catalog.js'
+import { AIRCRAFT, AIRLINES, CABINS } from '../config/catalog.js'
 import type { FlightplanDb } from '../db/repository.js'
+import { listEngineModules } from '../engines/index.js'
 import type { Cabin } from '../types.js'
 
 const iataSchema = z
@@ -75,7 +76,7 @@ function parseCsvEngines(raw?: string): string[] | undefined {
     .filter(Boolean)
   if (items.length === 0) return undefined
   for (const item of items) {
-    if (!/^[A-Z0-9]{2}$/.test(item)) {
+    if (!/^[A-Z0-9]{2,8}$/.test(item)) {
       throw new HttpError(400, `Invalid engine code: ${item}`)
     }
   }
@@ -92,7 +93,7 @@ export function createApp(db: FlightplanDb): express.Express {
 
   app.get('/api/config', (_req, res) => {
     res.json({
-      engines: ENGINES,
+      engines: listEngineModules({ publicOnly: true }).map((m) => m.config.toSummary()),
       aircraft: AIRCRAFT,
       airlines: AIRLINES,
       cabins: CABINS
