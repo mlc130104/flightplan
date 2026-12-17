@@ -1,9 +1,16 @@
 # Data directories
 data/
 db/
+.profiles/
 
 # User accounts
 config/accounts.txt
+config/accounts.*
+!config/accounts-example.txt
+
+# Build outputs
+dist/
+client/dist/
 
 # Logs
 logs
