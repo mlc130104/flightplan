@@ -23,7 +23,7 @@ This file tracks progress across sessions on the `revamp` branch. Legacy 2020 co
   - Indexed `node:sqlite` schema & repository (`FlightplanDb`) with batched segment queries.
   - Express 5 server (`/api/health`, `/api/config`, `/api/search`, `/api/stats`) with Zod validation.
   - `scripts/seed-dev-db.ts` for NH/CX test data + `vitest` / `supertest` test suite.
-- [ ] **Milestone 2 — Modern Web UI (Multi-Month Grid)**
+- [x] **Milestone 2 — Modern Web UI (Multi-Month Grid)**
   - Replace `client/` with Vite + React 19 + TypeScript + Tailwind CSS.
   - Search/filter bar (persisted in `localStorage`), color-coded Multi-Month Calendar Grid + Legend, and Flight/Segment detail drawer.
 - [ ] **Milestone 3 — Core Engine Abstraction & CLI**

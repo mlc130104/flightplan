@@ -1,0 +1,261 @@
+import { describe, expect, it } from 'vitest'
+
+import { extractOperatingAirlines, filterAwards, parseFareTokens } from '../src/lib/filters'
+import type { AppConfig, AwardWithSegments, SearchFilters } from '../src/types'
+
+const mockConfig: AppConfig = {
+  engines: [
+    {
+      id: 'NH',
+      name: 'ANA Mileage Club',
+      website: 'https://www.ana.co.jp',
+      fares: [
+        { code: 'FS', cabin: 'first', saver: true, name: 'First' },
+        { code: 'CS', cabin: 'business', saver: true, name: 'Business' }
+      ]
+    },
+    {
+      id: 'CX',
+      name: 'Cathay',
+      website: 'https://www.cathaypacific.com',
+      fares: [
+        { code: 'CS', cabin: 'business', saver: true, name: 'Business Standard' },
+        { code: 'C1', cabin: 'business', saver: false, name: 'Business Choice' }
+      ]
+    }
+  ],
+  airlines: [
+    { iata: 'NH', icao: 'ANA', name: 'All Nippon Airways' },
+    { iata: 'CX', icao: 'CPA', name: 'Cathay Pacific' },
+    { iata: 'BR', icao: 'EVA', name: 'EVA Air' }
+  ],
+  aircraft: [],
+  cabins: []
+}
+
+const baseFilters: SearchFilters = {
+  fromCity: 'HKG',
+  toCity: 'HND',
+  startDate: '2027-01-01',
+  endDate: '2027-03-31',
+  direction: 'roundtrip',
+  quantity: 1,
+  cabins: ['first', 'business', 'premium', 'economy'],
+  selectedEngines: [],
+  selectedAirlines: [],
+  maxStops: -1,
+  showPartner: true,
+  showWaitlisted: true,
+  showNonSaver: true,
+  showMixedCabin: true
+}
+
+const sampleAwards: AwardWithSegments[] = [
+  {
+    id: 1,
+    requestId: 1,
+    engine: 'NH',
+    partner: 0,
+    fromCity: 'HKG',
+    toCity: 'HND',
+    date: '2027-01-09',
+    cabin: 'business',
+    mixed: 0,
+    duration: 245,
+    stops: 0,
+    quantity: 1,
+    mileage: 35000,
+    fees: '124.50 USD',
+    fares: 'CS@',
+    updatedAt: '2027-01-01',
+    segments: [
+      {
+        id: 1,
+        awardId: 1,
+        position: 0,
+        airline: 'NH',
+        flight: 'NH860',
+        aircraft: '789',
+        fromCity: 'HKG',
+        toCity: 'HND',
+        date: '2027-01-09',
+        departure: '14:25',
+        arrival: '19:30',
+        duration: 245,
+        nextConnection: null,
+        cabin: 'business',
+        stops: 0,
+        lagDays: 0,
+        bookingCode: 'I',
+        updatedAt: '2027-01-01'
+      }
+    ]
+  },
+  {
+    id: 2,
+    requestId: 2,
+    engine: 'CX',
+    partner: 0,
+    fromCity: 'HND',
+    toCity: 'HKG',
+    date: '2027-01-21',
+    cabin: 'business',
+    mixed: 0,
+    duration: 300,
+    stops: 0,
+    quantity: 2,
+    mileage: 32000,
+    fees: '102.00 USD',
+    fares: 'CS+ C1+',
+    updatedAt: '2027-01-01',
+    segments: [
+      {
+        id: 2,
+        awardId: 2,
+        position: 0,
+        airline: 'CX',
+        flight: 'CX549',
+        aircraft: '359',
+        fromCity: 'HND',
+        toCity: 'HKG',
+        date: '2027-01-21',
+        departure: '16:15',
+        arrival: '20:15',
+        duration: 300,
+        nextConnection: null,
+        cabin: 'business',
+        stops: 0,
+        lagDays: 0,
+        bookingCode: 'U',
+        updatedAt: '2027-01-01'
+      }
+    ]
+  },
+  {
+    id: 3,
+    requestId: 1,
+    engine: 'NH',
+    partner: 1,
+    fromCity: 'HKG',
+    toCity: 'HND',
+    date: '2027-02-04',
+    cabin: 'business',
+    mixed: 1,
+    duration: 410,
+    stops: 1,
+    quantity: 2,
+    mileage: 40000,
+    fees: '135.00 USD',
+    fares: 'CS+',
+    updatedAt: '2027-01-01',
+    segments: [
+      {
+        id: 3,
+        awardId: 3,
+        position: 0,
+        airline: 'BR',
+        flight: 'BR868',
+        aircraft: '333',
+        fromCity: 'HKG',
+        toCity: 'TPE',
+        date: '2027-02-04',
+        departure: '13:40',
+        arrival: '15:25',
+        duration: 105,
+        nextConnection: 95,
+        cabin: 'economy',
+        stops: 0,
+        lagDays: 0,
+        bookingCode: 'X',
+        updatedAt: '2027-01-01'
+      },
+      {
+        id: 4,
+        awardId: 3,
+        position: 1,
+        airline: 'NH',
+        flight: 'NH854',
+        aircraft: '788',
+        fromCity: 'TPE',
+        toCity: 'HND',
+        date: '2027-02-04',
+        departure: '17:00',
+        arrival: '21:30',
+        duration: 210,
+        nextConnection: null,
+        cabin: 'business',
+        stops: 0,
+        lagDays: 0,
+        bookingCode: 'I',
+        updatedAt: '2027-01-01'
+      }
+    ]
+  }
+]
+
+describe('parseFareTokens', () => {
+  it('parses open and waitlisted tokens', () => {
+    expect(parseFareTokens('FS+ CS@ C1+')).toEqual([
+      { raw: 'FS+', code: 'FS', waitlisted: false },
+      { raw: 'CS@', code: 'CS', waitlisted: true },
+      { raw: 'C1+', code: 'C1', waitlisted: false }
+    ])
+  })
+})
+
+describe('filterAwards', () => {
+  it('tags outbound vs inbound legs and strips non-saver tokens when disabled', () => {
+    const out = filterAwards(
+      sampleAwards,
+      { ...baseFilters, showNonSaver: false },
+      mockConfig
+    )
+    expect(out).toHaveLength(3)
+    expect(out[0].leg).toBe('outbound')
+    expect(out[1].leg).toBe('inbound')
+    expect(out[1].parsedFares.map((f) => f.raw)).toEqual(['CS+'])
+  })
+
+  it('filters out waitlisted, partner, mixed-cabin, and multi-stop awards', () => {
+    const noWaitlist = filterAwards(
+      sampleAwards,
+      { ...baseFilters, showWaitlisted: false },
+      mockConfig
+    )
+    expect(noWaitlist.map((a) => a.id)).toEqual([2, 3])
+
+    const nonstopOnly = filterAwards(
+      sampleAwards,
+      { ...baseFilters, maxStops: 0, showPartner: false, showMixedCabin: false },
+      mockConfig
+    )
+    expect(nonstopOnly.map((a) => a.id)).toEqual([1, 2])
+  })
+
+  it('filters by selected engine and operating airline', () => {
+    const cxOnly = filterAwards(
+      sampleAwards,
+      { ...baseFilters, selectedEngines: ['CX'] },
+      mockConfig
+    )
+    expect(cxOnly.map((a) => a.id)).toEqual([2])
+
+    const nhOnlyOperating = filterAwards(
+      sampleAwards,
+      { ...baseFilters, selectedAirlines: ['NH'] },
+      mockConfig
+    )
+    // Award 3 has BR segment so it is excluded when only NH operating carrier is selected
+    expect(nhOnlyOperating.map((a) => a.id)).toEqual([1])
+  })
+})
+
+describe('extractOperatingAirlines', () => {
+  it('lists unique sorted operating airlines', () => {
+    expect(extractOperatingAirlines(sampleAwards, mockConfig.airlines)).toEqual([
+      { code: 'NH', name: 'All Nippon Airways' },
+      { code: 'CX', name: 'Cathay Pacific' },
+      { code: 'BR', name: 'EVA Air' }
+    ])
+  })
+})
