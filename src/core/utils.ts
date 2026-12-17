@@ -1,75 +1,16 @@
 import path from 'node:path'
 import { DateTime } from 'luxon'
 
+import { getAirportTimezone } from '../data/store.js'
+
 const RE_AIRLINE = /^[A-Z0-9]{2}$/
 const RE_FLIGHT_NO = /^[A-Z0-9]{2}\d{1,4}$/
 const RE_AIRPORT = /^[A-Z0-9]{3}$/
 const RE_TIME = /^([01]\d|2[0-3]):([0-5]\d)$/
 const RE_CURRENCY = /^((?=.*?\d)(([1-9]\d{0,2}(,\d{3})*)|\d+)?(\.\d{1,2})?)\s+([A-Z]{3})$/
 
-/**
- * Starter timezone map for major hubs until Milestone 4 builds the full generated dataset.
- */
-export const AIRPORT_TIMEZONES: Record<string, string> = {
-  HKG: 'Asia/Hong_Kong',
-  HND: 'Asia/Tokyo',
-  NRT: 'Asia/Tokyo',
-  KIX: 'Asia/Tokyo',
-  ITM: 'Asia/Tokyo',
-  CTS: 'Asia/Tokyo',
-  FUK: 'Asia/Tokyo',
-  NGO: 'Asia/Tokyo',
-  OKA: 'Asia/Tokyo',
-  TPE: 'Asia/Taipei',
-  TSA: 'Asia/Taipei',
-  KHH: 'Asia/Taipei',
-  SIN: 'Asia/Singapore',
-  ICN: 'Asia/Seoul',
-  GMP: 'Asia/Seoul',
-  PUS: 'Asia/Seoul',
-  PVG: 'Asia/Shanghai',
-  SHA: 'Asia/Shanghai',
-  PEK: 'Asia/Shanghai',
-  PKX: 'Asia/Shanghai',
-  CAN: 'Asia/Shanghai',
-  BKK: 'Asia/Bangkok',
-  KUL: 'Asia/Kuala_Lumpur',
-  MNL: 'Asia/Manila',
-  CGK: 'Asia/Jakarta',
-  DEL: 'Asia/Kolkata',
-  BOM: 'Asia/Kolkata',
-  DXB: 'Asia/Dubai',
-  DOH: 'Asia/Qatar',
-  SFO: 'America/Los_Angeles',
-  LAX: 'America/Los_Angeles',
-  SAN: 'America/Los_Angeles',
-  SEA: 'America/Los_Angeles',
-  YVR: 'America/Vancouver',
-  ORD: 'America/Chicago',
-  IAH: 'America/Chicago',
-  DFW: 'America/Chicago',
-  JFK: 'America/New_York',
-  EWR: 'America/New_York',
-  BOS: 'America/New_York',
-  IAD: 'America/New_York',
-  YYZ: 'America/Toronto',
-  HNL: 'Pacific/Honolulu',
-  LHR: 'Europe/London',
-  LGW: 'Europe/London',
-  CDG: 'Europe/Paris',
-  FRA: 'Europe/Berlin',
-  MUC: 'Europe/Berlin',
-  ZRH: 'Europe/Zurich',
-  AMS: 'Europe/Amsterdam',
-  IST: 'Europe/Istanbul',
-  SYD: 'Australia/Sydney',
-  MEL: 'Australia/Melbourne',
-  BNE: 'Australia/Brisbane',
-  AKL: 'Pacific/Auckland'
-}
-
 export function airportTimezone(iataCode: string): string {
-  return AIRPORT_TIMEZONES[iataCode.trim().toUpperCase()] ?? 'UTC'
+  return getAirportTimezone(iataCode)
 }
 
 export function validAirlineCode(str: unknown): str is string {

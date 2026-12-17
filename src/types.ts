@@ -29,6 +29,25 @@ export interface AircraftInfo {
   name: string
 }
 
+export interface AirportInfo {
+  iata: string
+  icao: string | null
+  name: string
+  city: string
+  country: string
+  timezone: string
+}
+
+export interface DataMeta {
+  generatedAt: string
+  sources: Record<string, string>
+  counts: {
+    airports: number
+    airlines: number
+    aircraft: number
+  }
+}
+
 export interface CabinOption {
   value: Cabin
   label: string

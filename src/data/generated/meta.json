@@ -1,0 +1,14 @@
+{
+  "generatedAt": "2026-12-17T07:48:15.493Z",
+  "sources": {
+    "ourAirports": "https://davidmegginson.github.io/ourairports-data/airports.csv",
+    "openFlightsAirports": "https://raw.githubusercontent.com/jpatokal/openflights/master/data/airports.dat",
+    "openFlightsAirlines": "https://raw.githubusercontent.com/jpatokal/openflights/master/data/airlines.dat",
+    "openFlightsPlanes": "https://raw.githubusercontent.com/jpatokal/openflights/master/data/planes.dat"
+  },
+  "counts": {
+    "airports": 8798,
+    "airlines": 986,
+    "aircraft": 246
+  }
+}

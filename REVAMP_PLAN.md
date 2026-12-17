@@ -30,7 +30,7 @@ This file tracks progress across sessions on the `revamp` branch. Legacy 2020 co
   - Port `Query`, `Segment`, `Flight`, `Award`, `BookingClass`, `Results`, `Config` to TypeScript.
   - Playwright `Engine` & `Searcher` with persistent `userDataDir` profiles, interactive `auth` lifecycle, and XHR/JSON interception helpers.
   - CLI (`auth`, `search`, `parse`, `stats`, `cleanup`, `server`) + `mock` engine end-to-end tests.
-- [ ] **Milestone 4 — Reference Data Pipeline**
+- [x] **Milestone 4 — Reference Data Pipeline**
   - `scripts/update-data.ts` pulling open airport/timezone/airline/aircraft datasets into generated JSON + `DataStore` helper.
 - [ ] **Milestone 5 — NH (ANA Mileage Club) Engine**
   - **5A**: Interactive `auth nh` reconnaissance + anonymized fixture capture (`test/fixtures/nh/`).

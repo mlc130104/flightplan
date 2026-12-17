@@ -1,7 +1,7 @@
 # Data directories
-data/
-db/
-.profiles/
+/data/
+/db/
+/.profiles/
 
 # User accounts
 config/accounts.txt
