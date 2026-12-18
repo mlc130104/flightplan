@@ -3,6 +3,9 @@
 /db/
 /.profiles/
 
+# Local reference scripts
+/ref/
+
 # User accounts
 config/accounts.txt
 config/accounts.*

@@ -1,11 +1,17 @@
 import express, { type NextFunction, type Request, type Response } from 'express'
+import fs from 'node:fs'
+import path from 'node:path'
 import { DateTime } from 'luxon'
 import { z } from 'zod'
 
 import { AIRCRAFT, AIRLINES, CABINS } from '../config/catalog.js'
 import type { FlightplanDb } from '../db/repository.js'
 import { listEngineModules } from '../engines/index.js'
-import type { Cabin } from '../types.js'
+import type { Cabin, SearchFilterParams } from '../types.js'
+
+export interface CreateAppOptions {
+  staticDir?: string
+}
 
 const iataSchema = z
   .string()
@@ -21,16 +27,34 @@ const dateSchema = z
 
 const validCabins = new Set<Cabin>(['first', 'business', 'premium', 'economy'])
 
-const searchQuerySchema = z
+const booleanQuerySchema = z
+  .union([z.boolean(), z.enum(['true', 'false', '1', '0'])])
+  .optional()
+  .transform((v) => {
+    if (v === undefined) return undefined
+    if (typeof v === 'boolean') return v
+    return v === 'true' || v === '1'
+  })
+
+const baseFilterQuerySchema = z
   .object({
     fromCity: iataSchema,
     toCity: iataSchema,
     startDate: dateSchema,
     endDate: dateSchema,
+    date: dateSchema.optional(),
     direction: z.enum(['oneway', 'roundtrip']).default('oneway'),
     quantity: z.coerce.number().int().min(1).max(9).default(1),
     cabin: z.string().trim().optional(),
     engine: z.string().trim().optional(),
+    airline: z.string().trim().optional(),
+    maxStops: z.coerce.number().int().min(-1).max(5).optional(),
+    showPartner: booleanQuerySchema,
+    showWaitlisted: booleanQuerySchema,
+    showNonSaver: booleanQuerySchema,
+    showMixedCabin: booleanQuerySchema,
+    staleAfterHours: z.coerce.number().int().min(1).max(8760).optional(),
+    offset: z.coerce.number().int().min(0).optional(),
     limit: z.coerce.number().int().min(1).max(5000).optional()
   })
   .superRefine((val, ctx) => {
@@ -68,7 +92,7 @@ function parseCsvCabins(raw?: string): Cabin[] | undefined {
   return items as Cabin[]
 }
 
-function parseCsvEngines(raw?: string): string[] | undefined {
+function parseCsvCodes(raw: string | undefined, label: string, pattern: RegExp): string[] | undefined {
   if (!raw) return undefined
   const items = raw
     .split(',')
@@ -76,14 +100,56 @@ function parseCsvEngines(raw?: string): string[] | undefined {
     .filter(Boolean)
   if (items.length === 0) return undefined
   for (const item of items) {
-    if (!/^[A-Z0-9]{2,8}$/.test(item)) {
-      throw new HttpError(400, `Invalid engine code: ${item}`)
+    if (!pattern.test(item)) {
+      throw new HttpError(400, `Invalid ${label}: ${item}`)
     }
   }
   return items
 }
 
-export function createApp(db: FlightplanDb): express.Express {
+function parseSearchFilters(query: unknown): SearchFilterParams {
+  const parsed = baseFilterQuerySchema.safeParse(query)
+  if (!parsed.success) {
+    throw new HttpError(400, 'Invalid search query parameters', parsed.error.flatten())
+  }
+  const data = parsed.data
+  return {
+    fromCity: data.fromCity,
+    toCity: data.toCity,
+    startDate: data.startDate,
+    endDate: data.endDate,
+    date: data.date,
+    direction: data.direction,
+    quantity: data.quantity,
+    cabins: parseCsvCabins(data.cabin),
+    engines: parseCsvCodes(data.engine, 'engine code', /^[A-Z0-9]{2,8}$/),
+    airlines: parseCsvCodes(data.airline, 'airline code', /^[A-Z0-9]{2}$/),
+    maxStops: data.maxStops,
+    showPartner: data.showPartner,
+    showWaitlisted: data.showWaitlisted,
+    showNonSaver: data.showNonSaver,
+    showMixedCabin: data.showMixedCabin,
+    staleAfterHours: data.staleAfterHours,
+    offset: data.offset,
+    limit: data.limit
+  }
+}
+
+export function validateStaticDir(staticDir: string): string {
+  const resolved = path.resolve(staticDir)
+  const cwd = process.cwd()
+  if (resolved === cwd) {
+    throw new Error('Refusing to serve workspace root as static web root')
+  }
+  for (const sensitive of ['.profiles', 'data', 'db']) {
+    if (fs.existsSync(path.join(resolved, sensitive))) {
+      throw new Error(`Refusing to serve static directory containing sensitive folder: ${sensitive}`)
+    }
+  }
+  return resolved
+}
+
+export function createApp(db: FlightplanDb, options: CreateAppOptions = {}): express.Express {
   const app = express()
   app.use(express.json())
 
@@ -100,30 +166,19 @@ export function createApp(db: FlightplanDb): express.Express {
     })
   })
 
+  app.get('/api/calendar', (req, res, next) => {
+    try {
+      const filters = parseSearchFilters(req.query)
+      res.json(db.getCalendarSummary(filters))
+    } catch (err) {
+      next(err)
+    }
+  })
+
   app.get('/api/search', (req, res, next) => {
     try {
-      const parsed = searchQuerySchema.safeParse(req.query)
-      if (!parsed.success) {
-        throw new HttpError(400, 'Invalid search query parameters', parsed.error.flatten())
-      }
-
-      const data = parsed.data
-      const cabins = parseCsvCabins(data.cabin)
-      const engines = parseCsvEngines(data.engine)
-
-      const awards = db.searchAwards({
-        fromCity: data.fromCity,
-        toCity: data.toCity,
-        startDate: data.startDate,
-        endDate: data.endDate,
-        direction: data.direction,
-        quantity: data.quantity,
-        cabins,
-        engines,
-        limit: data.limit
-      })
-
-      res.json(awards)
+      const filters = parseSearchFilters(req.query)
+      res.json(db.searchAwardsPage(filters))
     } catch (err) {
       next(err)
     }
@@ -132,6 +187,19 @@ export function createApp(db: FlightplanDb): express.Express {
   app.get('/api/stats', (_req, res) => {
     res.json(db.getStats())
   })
+
+  if (options.staticDir) {
+    const safeDir = validateStaticDir(options.staticDir)
+    app.use(express.static(safeDir))
+    app.get(/^(?!\/api(?:\/|$)).*/, (_req, res, next) => {
+      const indexHtml = path.join(safeDir, 'index.html')
+      if (!fs.existsSync(indexHtml)) {
+        next()
+        return
+      }
+      res.sendFile(indexHtml)
+    })
+  }
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof HttpError) {

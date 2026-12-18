@@ -4,29 +4,20 @@ import path from 'node:path'
 
 import { CABINS } from '../core/consts.js'
 import { Engine } from '../core/Engine.js'
+import { importOfflineCapture } from '../core/offlineImport.js'
 import { Query } from '../core/Query.js'
-import { addDays, validAirportCode, validDate } from '../core/utils.js'
 import {
-  cleanupOrphanedAssets,
+  cleanupAssets,
   ingestParsedAwards,
   parseRequestsFromDb,
   saveResultsRequest
 } from '../db/ingest.js'
 import { FlightplanDb } from '../db/repository.js'
-import { hasEngineModule, listEngineModules } from '../engines/index.js'
+import { getEngineModule, hasEngineModule, listEngineModules } from '../engines/index.js'
 import { runOfflineMockSearch } from '../engines/mock/index.js'
 import { createApp } from '../server/app.js'
 import type { Cabin } from '../types.js'
-
-function buildDateRange(start: string, end: string): string[] {
-  const dates: string[] = []
-  let curr = start
-  while (curr <= end) {
-    dates.push(curr)
-    curr = addDays(curr, 1)
-  }
-  return dates
-}
+import { planSearchDates } from './dateRules.js'
 
 export function buildCli(): Command {
   const program = new Command()
@@ -80,11 +71,15 @@ export function buildCli(): Command {
     .option('-c, --cabin <cabin>', 'Cabin (first, business, premium, economy)', 'business')
     .option('-q, --quantity <n>', 'Number of seats', (v) => Number(v), 1)
     .option('-o, --oneway', 'One-way search only', false)
+    .option('--return-date <date>', 'Fixed return date (YYYY-MM-DD) for roundtrip search')
+    .option('--trip-days <days>', 'Roundtrip length in local calendar days', (v) => Number(v))
+    .option('--include-reverse-boundary', 'Include legacy reverse boundary check', false)
     .option('-p, --partners', 'Include partner awards', false)
     .option('-a, --account <name>', 'Profile account identifier', 'default')
+    .option('--ttl-hours <hours>', 'Freshness TTL in hours before re-searching', (v) => Number(v), 24)
     .option('--headless', 'Run browser headless', false)
     .option('--no-parse', 'Skip parsing results into awards table')
-    .option('--force', 'Re-run queries even if already stored in database', false)
+    .option('--force', 'Re-run queries even if fresh in database', false)
     .option('--db <path>', 'SQLite database path', 'db/database.sqlite3')
     .option('--data-dir <dir>', 'Directory for saved raw HTML/JSON/screenshots', 'data')
     .action(async (opts) => {
@@ -95,30 +90,35 @@ export function buildCli(): Command {
         return
       }
 
+      const mod = getEngineModule(engineId)
       const fromCity = String(opts.from).toUpperCase()
       const toCity = String(opts.to).toUpperCase()
       const startDate = String(opts.start)
       const endDate = String(opts.end ?? opts.start)
       const cabin = String(opts.cabin).toLowerCase() as Cabin
 
-      if (!validAirportCode(fromCity) || !validAirportCode(toCity)) {
-        console.error(chalk.red(`Invalid airport code(s): ${fromCity} -> ${toCity}`))
-        process.exitCode = 1
-        return
-      }
-      if (!validDate(startDate) || !validDate(endDate) || endDate < startDate) {
-        console.error(chalk.red(`Invalid date range: ${startDate}..${endDate}`))
-        process.exitCode = 1
-        return
-      }
-      if (!(cabin in CABINS)) {
-        console.error(chalk.red(`Invalid cabin: ${cabin}`))
+      let plannedPairs
+      try {
+        plannedPairs = planSearchDates({
+          fromCity,
+          toCity,
+          startDate,
+          endDate,
+          cabin,
+          quantity: opts.quantity,
+          oneway: Boolean(opts.oneway),
+          returnDate: opts.returnDate,
+          tripDays: opts.tripDays,
+          includeReverseBoundary: Boolean(opts.includeReverseBoundary),
+          config: mod.config
+        })
+      } catch (err) {
+        console.error(chalk.red(err instanceof Error ? err.message : String(err)))
         process.exitCode = 1
         return
       }
 
       const db = new FlightplanDb(opts.db)
-      const dates = buildDateRange(startDate, endDate)
       let engine: Engine | null = null
 
       try {
@@ -134,33 +134,39 @@ export function buildCli(): Command {
         let skipped = 0
         let savedAwards = 0
 
-        for (const departDate of dates) {
-          const returnDate = opts.oneway ? null : departDate
+        for (const pair of plannedPairs) {
+          const legFrom = pair.reverse ? toCity : fromCity
+          const legTo = pair.reverse ? fromCity : toCity
           if (!opts.force) {
-            const existing = db.findExistingRequest({
-              engine: engineId,
-              fromCity,
-              toCity,
-              departDate,
-              returnDate,
-              cabin,
-              quantity: opts.quantity
-            })
+            const existing = db.findFreshSuccessfulRequest(
+              {
+                engine: engineId,
+                accountScope: opts.account,
+                partners: Boolean(opts.partners),
+                fromCity: legFrom,
+                toCity: legTo,
+                departDate: pair.departDate,
+                returnDate: pair.returnDate,
+                cabin,
+                quantity: opts.quantity
+              },
+              opts.ttlHours
+            )
             if (existing) {
               skipped += 1
               continue
             }
           }
 
-          const stem = `${engineId}-${fromCity}-${toCity}-${departDate}-${Date.now()}`
+          const stem = `${engineId}-${legFrom}-${legTo}-${pair.departDate}-${Date.now()}`
           const query = new Query({
             partners: opts.partners,
             cabin,
             quantity: opts.quantity,
-            fromCity,
-            toCity,
-            departDate,
-            returnDate,
+            fromCity: legFrom,
+            toCity: legTo,
+            departDate: pair.departDate,
+            returnDate: pair.returnDate,
             json: { path: path.join(opts.dataDir, `${stem}.json`), gzip: true },
             html: { path: path.join(opts.dataDir, `${stem}.html`), gzip: true },
             screenshot: engineId === 'MOCK' ? {} : { path: path.join(opts.dataDir, `${stem}.png`) }
@@ -172,22 +178,29 @@ export function buildCli(): Command {
               : await engine!.search(query)
 
           searched += 1
-          const requestId = saveResultsRequest(db, results)
+          const requestId = saveResultsRequest(db, results, {
+            accountScope: opts.account,
+            source: 'search'
+          })
 
           if (!results.ok) {
-            console.error(chalk.red(`[${departDate}] Search error: ${results.error?.message}`))
+            console.error(chalk.red(`[${pair.departDate}] Search error: ${results.error?.message}`))
             continue
           }
 
           if (opts.parse) {
             const awards = results.awards
-            const ids = ingestParsedAwards(db, requestId, awards)
+            const ids = ingestParsedAwards(db, requestId, awards, {
+              parserVersion: mod.config.parserVersion,
+              requestFromCity: legFrom,
+              requestToCity: legTo
+            })
             savedAwards += ids.length
             console.log(
-              chalk.green(`[${departDate}] Saved ${ids.length} award rows (${awards.length} fares)`)
+              chalk.green(`[${pair.departDate}] Saved ${ids.length} award rows (${awards.length} offers)`)
             )
           } else {
-            console.log(chalk.cyan(`[${departDate}] Captured raw assets (request #${requestId})`))
+            console.log(chalk.cyan(`[${pair.departDate}] Captured raw assets (request #${requestId})`))
           }
         }
 
@@ -205,12 +218,75 @@ export function buildCli(): Command {
     })
 
   program
+    .command('import')
+    .description('Import an authorized saved response or single HAR entry offline')
+    .requiredOption('-w, --website <engine>', 'Airline engine code (e.g., NH, CX, MOCK)')
+    .requiredOption('-f, --from <iata>', 'Origin 3-letter IATA code')
+    .requiredOption('-t, --to <iata>', 'Destination 3-letter IATA code')
+    .requiredOption('-s, --start <date>', 'Departure date (YYYY-MM-DD)')
+    .option('--return-date <date>', 'Return date (YYYY-MM-DD)')
+    .option('-c, --cabin <cabin>', 'Cabin (first, business, premium, economy)')
+    .option('-q, --quantity <n>', 'Requested passengers', (v) => Number(v), 1)
+    .option('-p, --partners', 'Include partner awards', false)
+    .option('-a, --account <scope>', 'Account/import scope identifier', 'imported')
+    .option('--file <path>', 'Path to saved JSON/HTML response file')
+    .option('--har <path>', 'Path to HAR file (extracts single matching body only)')
+    .option('--url-match <pattern>', 'URL substring to match inside HAR')
+    .option('--asset-name <name>', 'Asset name passed to parser', 'results')
+    .option('--asset-type <type>', 'Override asset type (json or html)')
+    .option('--captured-at <iso>', 'Capture timestamp (ISO-8601)')
+    .option('--db <path>', 'SQLite database path', 'db/database.sqlite3')
+    .option('--data-dir <dir>', 'Directory for stored raw assets', 'data')
+    .action(async (opts) => {
+      const db = new FlightplanDb(opts.db)
+      try {
+        const result = await importOfflineCapture(db, {
+          engine: opts.website,
+          fromCity: opts.from,
+          toCity: opts.to,
+          departDate: opts.start,
+          returnDate: opts.returnDate ?? null,
+          cabin: opts.cabin ? (String(opts.cabin).toLowerCase() as Cabin) : null,
+          quantity: opts.quantity,
+          partners: opts.partners,
+          accountScope: opts.account,
+          capturedAt: opts.capturedAt,
+          dataDir: opts.dataDir,
+          assetName: opts.assetName,
+          assetType: opts.assetType,
+          inputPath: opts.file,
+          harPath: opts.har,
+          urlMatch: opts.urlMatch
+        })
+
+        if (result.skippedDuplicate) {
+          console.log(
+            chalk.yellow(
+              `Skipped duplicate import (request #${result.requestId}, capturedAt: ${result.capturedAt})`
+            )
+          )
+        } else {
+          console.log(
+            chalk.green(
+              `Imported request #${result.requestId}: ${result.awardsSaved} itinerary row(s), ${result.offersSaved} offer(s).`
+            )
+          )
+        }
+      } catch (err) {
+        console.error(chalk.red(err instanceof Error ? err.message : String(err)))
+        process.exitCode = 1
+      } finally {
+        db.close()
+      }
+    })
+
+  program
     .command('parse')
-    .description('Parse stored raw request assets into the SQLite awards table')
+    .description('Parse stored raw request assets into the SQLite awards & offers tables')
     .option('-w, --website <engine>', 'Filter by engine code (e.g., NH, CX)')
     .option('--force', 'Re-parse all requests, even those already parsed', false)
     .option('-v, --verbose', 'Print each parsed award', false)
-    .option('--prune-failed', 'Delete failed requests and their asset files', false)
+    .option('--prune-failed', 'Delete failed pending requests and their asset files', false)
     .option('--db <path>', 'SQLite database path', 'db/database.sqlite3')
     .action((opts) => {
       if (opts.website && !hasEngineModule(opts.website)) {
@@ -241,7 +317,7 @@ export function buildCli(): Command {
         }
         console.log(
           chalk.green(
-            `Processed ${summary.processed} request(s), saved ${summary.awardsSaved} award row(s), ${summary.failed.length} failed.`
+            `Processed ${summary.processed} request(s), saved ${summary.awardsSaved} award row(s), ${summary.offersSaved} offer(s), ${summary.failed.length} failed.`
           )
         )
       } finally {
@@ -251,7 +327,7 @@ export function buildCli(): Command {
 
   program
     .command('stats')
-    .description('Print database request, award, and route summary statistics')
+    .description('Print database request, award, offer, and route summary statistics')
     .option('--db <path>', 'SQLite database path', 'db/database.sqlite3')
     .action((opts) => {
       const db = new FlightplanDb(opts.db)
@@ -259,7 +335,7 @@ export function buildCli(): Command {
         const stats = db.getStats()
         console.log(
           chalk.bold(
-            `Database (${opts.db}): ${stats.totalRequests} requests, ${stats.totalAwards} awards`
+            `Database (${opts.db}): ${stats.totalRequests} requests, ${stats.totalAwards} awards, ${stats.totalOffers} offers`
           )
         )
         if (stats.routes.length === 0) {
@@ -268,7 +344,7 @@ export function buildCli(): Command {
         }
         for (const r of stats.routes) {
           console.log(
-            `  ${r.engine.padEnd(4)} ${r.fromCity} -> ${r.toCity}  ${String(r.awardCount).padStart(4)} awards  (${r.minDate}..${r.maxDate})`
+            `  ${r.engine.padEnd(4)} ${r.fromCity} -> ${r.toCity}  ${String(r.awardCount).padStart(4)} awards / ${String(r.offerCount).padStart(4)} offers  (${r.minDate}..${r.maxDate})`
           )
         }
       } finally {
@@ -278,18 +354,30 @@ export function buildCli(): Command {
 
   program
     .command('cleanup')
-    .description('Remove orphaned asset files on disk and requests with missing assets')
-    .option('--dry-run', 'Show what would be deleted without modifying disk or DB', false)
+    .description('Remove orphaned, expired, or failed asset files and requests')
+    .option('--dry-run', 'Preview affected requests and files without modifying disk or DB', false)
+    .option('--older-than <duration>', 'Remove requests older than duration (e.g. P2M, P30D, PT24H, 30d)')
+    .option('--prune-failed', 'Remove failed requests and their unshared assets', false)
     .option('--db <path>', 'SQLite database path', 'db/database.sqlite3')
     .option('--data-dir <dir>', 'Directory containing raw assets', 'data')
     .action((opts) => {
       const db = new FlightplanDb(opts.db)
       try {
-        const summary = cleanupOrphanedAssets(db, opts.dataDir, { dryRun: opts.dryRun })
+        const summary = cleanupAssets(db, opts.dataDir, {
+          dryRun: opts.dryRun,
+          olderThan: opts.olderThan,
+          pruneFailed: opts.pruneFailed
+        })
         const prefix = opts.dryRun ? '[dry-run] Would remove' : 'Removed'
         console.log(
-          `${prefix} ${summary.removedRequests} orphaned request(s) and ${summary.removedFiles.length} orphaned file(s).`
+          `${prefix} ${summary.removedRequests} request(s) and ${summary.removedFiles.length} file(s)` +
+            (summary.preservedSharedFiles.length > 0
+              ? ` (preserved ${summary.preservedSharedFiles.length} shared file(s)).`
+              : '.')
         )
+      } catch (err) {
+        console.error(chalk.red(err instanceof Error ? err.message : String(err)))
+        process.exitCode = 1
       } finally {
         db.close()
       }
@@ -298,14 +386,18 @@ export function buildCli(): Command {
   program
     .command('server')
     .description('Launch the Flightplan Express API server')
+    .option('--host <host>', 'Bind host address (loopback by default)', process.env.HOST ?? '127.0.0.1')
     .option('--port <port>', 'HTTP port', (v) => Number(v), Number(process.env.PORT ?? 5000))
     .option('--db <path>', 'SQLite database path', process.env.FLIGHTPLAN_DB ?? 'db/database.sqlite3')
+    .option('--static-dir <dir>', 'Optional built client static directory (e.g., client/dist)')
     .action((opts) => {
       const db = new FlightplanDb(opts.db)
-      const app = createApp(db)
-      const server = app.listen(opts.port, () => {
+      const app = createApp(db, { staticDir: opts.staticDir })
+      const server = app.listen(opts.port, opts.host, () => {
         console.log(
-          chalk.green(`Flightplan API server listening on http://localhost:${opts.port} (db: ${opts.db})`)
+          chalk.green(
+            `Flightplan API server listening on http://${opts.host}:${opts.port} (db: ${opts.db})`
+          )
         )
       })
       server.on('error', (err) => {

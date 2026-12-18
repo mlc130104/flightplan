@@ -14,6 +14,8 @@ export interface EngineConfigOptions {
   homeURL: string
   searchURL: string
   website?: string
+  accent?: string
+  parserVersion?: string
   waitUntil?: WaitUntilState
   validation?: EngineValidationConfig
   throttling?: ThrottlingProfile
@@ -30,6 +32,8 @@ export class EngineConfig {
   readonly id: string
   readonly name: string
   readonly website: string
+  readonly accent: string
+  readonly parserVersion: string
   readonly homeURL: string
   readonly searchURL: string
   readonly waitUntil: WaitUntilState
@@ -59,6 +63,8 @@ export class EngineConfig {
     this.homeURL = options.homeURL
     this.searchURL = options.searchURL
     this.website = options.website ?? new URL(options.homeURL).origin
+    this.accent = options.accent ?? 'slate'
+    this.parserVersion = options.parserVersion ?? `${this.id.toLowerCase()}@0.1`
     this.waitUntil = options.waitUntil ?? DEFAULT_ENGINE_CONFIG.waitUntil
     this.validation = options.validation ?? { minDays: 0, maxDays: 365 }
     this.throttling = options.throttling ?? THROTTLING_PROFILES.normal
@@ -76,6 +82,7 @@ export class EngineConfig {
       id: this.id,
       name: this.name,
       website: this.website,
+      accent: this.accent,
       fares: this.fares.map((f) => ({ ...f }))
     }
   }

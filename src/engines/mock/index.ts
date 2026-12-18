@@ -44,6 +44,8 @@ export const mockConfig = new EngineConfig({
   name: 'Mock Airline',
   homeURL: 'about:blank',
   searchURL: 'about:blank',
+  accent: 'slate',
+  parserVersion: 'mock@1.0',
   publicInUi: false,
   validation: { minDays: -3650, maxDays: 3650 },
   throttling: THROTTLING_PROFILES.fast,

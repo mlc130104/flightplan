@@ -1,5 +1,6 @@
 import { ArrowLeftRight, Plane, Users } from 'lucide-react'
 
+import { getEngineTheme } from '../lib/engineTheme'
 import type {
   AppConfig,
   Cabin,
@@ -210,6 +211,7 @@ export function SearchBar({
             <span className="text-slate-400 font-medium mr-1">Programs:</span>
             {config.engines.map((engine) => {
               const active = activeEngines.includes(engine.id)
+              const theme = getEngineTheme(engine.id, config.engines)
               return (
                 <button
                   key={engine.id}
@@ -217,9 +219,7 @@ export function SearchBar({
                   onClick={() => toggleEngine(engine.id)}
                   className={`px-2.5 py-1 rounded-md border font-medium transition-colors cursor-pointer ${
                     active
-                      ? engine.id === 'NH'
-                        ? 'border-emerald-500/70 bg-emerald-500/15 text-emerald-200'
-                        : 'border-blue-500/70 bg-blue-500/15 text-blue-200'
+                      ? theme.buttonActive
                       : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200'
                   }`}
                 >

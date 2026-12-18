@@ -16,6 +16,8 @@ export const nhConfig = new EngineConfig({
   name: 'ANA Mileage Club',
   homeURL: 'https://www.ana.co.jp/en/us/',
   searchURL: 'https://www.ana.co.jp/en/us/',
+  accent: 'emerald',
+  parserVersion: 'nh@0.1',
   waitUntil: 'domcontentloaded',
   validation: { minDays: 1, maxDays: 355 },
   throttling: THROTTLING_PROFILES.fast,

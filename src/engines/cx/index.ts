@@ -16,6 +16,8 @@ export const cxConfig = new EngineConfig({
   name: 'Cathay',
   homeURL: 'https://www.cathaypacific.com/cx/en_HK.html',
   searchURL: 'https://www.cathaypacific.com/cx/en_HK/book-a-trip/redeem-flights/redeem-flight-awards.html',
+  accent: 'blue',
+  parserVersion: 'cx@0.1',
   waitUntil: 'domcontentloaded',
   validation: { minDays: 1, maxDays: 355 },
   throttling: THROTTLING_PROFILES.fast,

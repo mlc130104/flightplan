@@ -5,7 +5,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.5.0"
+    "node": ">=24.0.0"
   },
   "scripts": {
     "dev": "concurrently --kill-others-on-fail -n SERVER,CLIENT -c green,cyan \"npm run dev:server\" \"npm run dev:client\"",
@@ -15,6 +15,7 @@
     "server": "tsx src/server/index.ts",
     "seed": "tsx scripts/seed-dev-db.ts",
     "update-data": "tsx scripts/update-data.ts",
+    "check:fixtures": "tsx scripts/check-fixtures.ts",
     "typecheck": "tsc --noEmit",
     "typecheck:client": "npm --prefix client run typecheck",
     "build": "tsc",

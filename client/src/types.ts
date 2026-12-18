@@ -4,6 +4,12 @@ export type Direction = 'oneway' | 'roundtrip'
 
 export type LegDirection = 'outbound' | 'inbound'
 
+export type OfferStatus = 'open' | 'waitlisted'
+
+export type PricingBasis = 'per_passenger' | 'total_party' | 'oneway' | 'roundtrip'
+
+export type CoverageState = 'unchecked' | 'checked-empty' | 'failed' | 'stale' | 'available'
+
 export interface FareDefinition {
   code: string
   cabin: Cabin
@@ -15,6 +21,7 @@ export interface EngineConfigSummary {
   id: string
   name: string
   website: string
+  accent: string
   fares: FareDefinition[]
 }
 
@@ -64,6 +71,32 @@ export interface SegmentRow {
   updatedAt: string
 }
 
+export interface OfferRow {
+  id: number
+  awardId: number
+  requestId: number | null
+  engine: string
+  legDirection: LegDirection
+  fareCode: string
+  fareName: string
+  saver: number
+  cabin: Cabin
+  segmentCabins: Cabin[]
+  longestCabin: Cabin | null
+  mixed: number
+  status: OfferStatus
+  requestedPassengers: number
+  seatsKnown: number | null
+  seatsExact: number
+  mileage: number | null
+  cashAmount: number | null
+  cashCurrency: string | null
+  fees: string | null
+  pricingBasis: PricingBasis | null
+  isConfirmedPair: number
+  updatedAt: string
+}
+
 export interface AwardWithSegments {
   id: number
   requestId: number | null
@@ -73,6 +106,7 @@ export interface AwardWithSegments {
   toCity: string
   date: string
   cabin: Cabin
+  longestCabin: Cabin | null
   mixed: number
   duration: number | null
   stops: number
@@ -80,8 +114,35 @@ export interface AwardWithSegments {
   mileage: number | null
   fees: string | null
   fares: string
+  itineraryKey: string | null
+  legDirection: LegDirection
+  capturedAt: string | null
   updatedAt: string
+  requestStatus?: string | null
+  refreshWarning?: string | null
   segments: SegmentRow[]
+  offers: OfferRow[]
+}
+
+export interface SearchPageResult {
+  items: AwardWithSegments[]
+  total: number
+  offset: number
+  limit: number
+  hasMore: boolean
+  truncated: boolean
+}
+
+export interface DateCoverageEntry {
+  date: string
+  engine: string
+  direction: LegDirection
+  state: CoverageState
+  capturedAt: string | null
+  lastAttemptAt: string | null
+  lastAttemptStatus: 'success' | 'failed' | null
+  lastAttemptError: string | null
+  offerCount: number
 }
 
 export interface RouteStatRow {
@@ -89,14 +150,18 @@ export interface RouteStatRow {
   fromCity: string
   toCity: string
   awardCount: number
+  offerCount: number
+  checkedDatesCount: number
   minDate: string
   maxDate: string
+  lastCapturedAt: string | null
   lastUpdated: string
 }
 
 export interface DbStats {
   totalRequests: number
   totalAwards: number
+  totalOffers: number
   routes: RouteStatRow[]
 }
 
@@ -134,10 +199,35 @@ export interface FilteredAward extends AwardWithSegments {
 export interface DayEngineSummary {
   engine: string
   cabins: Cabin[]
+  longestCabins: Cabin[]
+  hasMixedCabinMismatch: boolean
   confirmedCount: number
   waitlistedCount: number
   hasOutbound: boolean
   hasInbound: boolean
+  confirmedPairCount: number
+  latestCapturedAt: string | null
+  hasStaleWarning: boolean
+  hasRefreshFailureWarning: boolean
+}
+
+export interface CalendarDaySummary {
+  date: string
+  awardCount: number
+  offerCount: number
+  summaries: DayEngineSummary[]
+}
+
+export interface CalendarResponse {
+  range: {
+    startDate: string
+    endDate: string
+  }
+  totalMatchingAwards: number
+  totalMatchingOffers: number
+  operatingAirlines: Array<{ code: string; name: string }>
+  days: Record<string, CalendarDaySummary>
+  coverage: Record<string, DateCoverageEntry[]>
 }
 
 export interface CalendarDay {
@@ -145,8 +235,11 @@ export interface CalendarDay {
   dayOfMonth: number
   isWeekend: boolean
   isToday: boolean
-  awards: FilteredAward[]
-  summaries: DayEngineSummary[]
+  summary: CalendarDaySummary | null
+  coverage: DateCoverageEntry[]
+  coverageState: CoverageState
+  hasWarning: boolean
+  ariaLabel: string
 }
 
 export interface CalendarMonth {
@@ -156,4 +249,14 @@ export interface CalendarMonth {
   month: number
   startDay: number
   days: CalendarDay[]
+}
+
+export interface CalendarWindow {
+  months: CalendarMonth[]
+  totalMonthsInRange: number
+  isWindowCapped: boolean
+  displayedStartDate: string
+  displayedEndDate: string
+  nextWindowStartDate: string | null
+  prevWindowStartDate: string | null
 }

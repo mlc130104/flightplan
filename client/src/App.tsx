@@ -1,15 +1,22 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Compass } from 'lucide-react'
 
-import { fetchConfig, fetchStats, searchAwards } from './api'
+import { fetchCalendar, fetchConfig, fetchStats, searchAwardsPage } from './api'
 import { AwardDetailDrawer } from './components/AwardDetailDrawer'
 import { LegendBar } from './components/LegendBar'
 import { MultiMonthGrid } from './components/MultiMonthGrid'
+import { PinnedOutboundBar } from './components/PinnedOutboundBar'
 import { SearchBar } from './components/SearchBar'
 import { useSearchSettings } from './hooks/useSearchSettings'
-import { buildCalendarMonths } from './lib/calendar'
-import { extractOperatingAirlines, filterAwards } from './lib/filters'
-import type { AppConfig, AwardWithSegments, DbStats } from './types'
+import { buildCalendarWindow } from './lib/calendar'
+import type {
+  AppConfig,
+  AwardWithSegments,
+  CalendarResponse,
+  DbStats
+} from './types'
+
+const DRAWER_PAGE_SIZE = 50
 
 function isValidIata(code: string): boolean {
   return /^[A-Z0-9]{3}$/.test(code.trim().toUpperCase())
@@ -19,15 +26,29 @@ function isValidDate(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(value)
 }
 
+function addMonthsIso(isoDate: string, monthsDelta: number): string {
+  const [y, m] = isoDate.split('-').map(Number)
+  const d = new Date(Date.UTC(y, m - 1 + monthsDelta, 1))
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`
+}
+
 export function App() {
   const [config, setConfig] = useState<AppConfig | null>(null)
   const [stats, setStats] = useState<DbStats | null>(null)
-  const [rawAwards, setRawAwards] = useState<AwardWithSegments[]>([])
+  const [calendarData, setCalendarData] = useState<CalendarResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [selectedDate, setSelectedDate] = useState<string | null>(null)
 
-  const { filters, updateFilters, applyCachedRoute } = useSearchSettings(stats)
+  const [selectedDate, setSelectedDate] = useState<string | null>(null)
+  const [drawerItems, setDrawerItems] = useState<AwardWithSegments[]>([])
+  const [drawerTotal, setDrawerTotal] = useState(0)
+  const [drawerHasMore, setDrawerHasMore] = useState(false)
+  const [drawerTruncated, setDrawerTruncated] = useState(false)
+  const [drawerLoading, setDrawerLoading] = useState(false)
+  const [pinnedOutbound, setPinnedOutbound] = useState<AwardWithSegments | null>(null)
+
+  const lastFocusedDateRef = useRef<string | null>(null)
+  const { filters, updateFilters, applyCachedRoute } = useSearchSettings(stats, config)
 
   // Load config and stats on startup
   useEffect(() => {
@@ -48,7 +69,12 @@ export function App() {
     return () => controller.abort()
   }, [])
 
-  // Query backend whenever server-level search parameters change
+  // Clear pinned outbound if route changes
+  useEffect(() => {
+    setPinnedOutbound(null)
+  }, [filters.fromCity, filters.toCity])
+
+  // Query untruncated calendar summaries & coverage whenever any filter changes
   useEffect(() => {
     if (
       !isValidIata(filters.fromCity) ||
@@ -57,7 +83,7 @@ export function App() {
       !isValidDate(filters.endDate) ||
       filters.endDate < filters.startDate
     ) {
-      setRawAwards([])
+      setCalendarData(null)
       return
     }
 
@@ -65,21 +91,9 @@ export function App() {
     setLoading(true)
     setError(null)
 
-    searchAwards(
-      {
-        fromCity: filters.fromCity,
-        toCity: filters.toCity,
-        startDate: filters.startDate,
-        endDate: filters.endDate,
-        direction: filters.direction,
-        quantity: filters.quantity,
-        cabins: filters.cabins,
-        engines: filters.selectedEngines
-      },
-      controller.signal
-    )
-      .then((results) => {
-        setRawAwards(results)
+    fetchCalendar(filters, controller.signal)
+      .then((res) => {
+        setCalendarData(res)
         setLoading(false)
       })
       .catch((err) => {
@@ -89,41 +103,102 @@ export function App() {
       })
 
     return () => controller.abort()
-  }, [
-    filters.fromCity,
-    filters.toCity,
-    filters.startDate,
-    filters.endDate,
-    filters.direction,
-    filters.quantity,
-    filters.cabins,
-    filters.selectedEngines
-  ])
+  }, [filters])
 
-  const operatingAirlines = useMemo(
-    () => extractOperatingAirlines(rawAwards, config?.airlines ?? []),
-    [rawAwards, config]
+  // Load paged itineraries for selected date
+  useEffect(() => {
+    if (!selectedDate) {
+      setDrawerItems([])
+      setDrawerTotal(0)
+      setDrawerHasMore(false)
+      setDrawerTruncated(false)
+      return
+    }
+
+    const controller = new AbortController()
+    setDrawerLoading(true)
+    searchAwardsPage(
+      filters,
+      { date: selectedDate, offset: 0, limit: DRAWER_PAGE_SIZE },
+      controller.signal
+    )
+      .then((page) => {
+        setDrawerItems(page.items)
+        setDrawerTotal(page.total)
+        setDrawerHasMore(page.hasMore)
+        setDrawerTruncated(page.truncated)
+        setDrawerLoading(false)
+      })
+      .catch((err) => {
+        if ((err as Error).name === 'AbortError') return
+        setDrawerLoading(false)
+      })
+
+    return () => controller.abort()
+  }, [selectedDate, filters])
+
+  const handleSelectDate = useCallback((date: string) => {
+    lastFocusedDateRef.current = date
+    setSelectedDate(date)
+  }, [])
+
+  const handleCloseDrawer = useCallback(() => {
+    const restoreDate = lastFocusedDateRef.current
+    setSelectedDate(null)
+    if (restoreDate) {
+      requestAnimationFrame(() => {
+        const el = document.querySelector<HTMLButtonElement>(
+          `button[data-date="${restoreDate}"]`
+        )
+        el?.focus()
+      })
+    }
+  }, [])
+
+  const handleLoadMore = useCallback(() => {
+    if (!selectedDate || drawerLoading || !drawerHasMore) return
+    setDrawerLoading(true)
+    searchAwardsPage(filters, {
+      date: selectedDate,
+      offset: drawerItems.length,
+      limit: DRAWER_PAGE_SIZE
+    })
+      .then((page) => {
+        setDrawerItems((prev) => [...prev, ...page.items])
+        setDrawerTotal(page.total)
+        setDrawerHasMore(page.hasMore)
+        setDrawerTruncated(page.truncated)
+        setDrawerLoading(false)
+      })
+      .catch(() => {
+        setDrawerLoading(false)
+      })
+  }, [selectedDate, drawerLoading, drawerHasMore, filters, drawerItems.length])
+
+  const handleShiftWindow = useCallback(
+    (nextStartDate: string) => {
+      const nextEnd =
+        filters.endDate < nextStartDate
+          ? addMonthsIso(nextStartDate, 3)
+          : filters.endDate
+      updateFilters({ startDate: nextStartDate, endDate: nextEnd })
+    },
+    [filters.endDate, updateFilters]
   )
 
-  const filteredAwards = useMemo(
-    () => filterAwards(rawAwards, filters, config),
-    [rawAwards, filters, config]
+  const calendarWindow = useMemo(
+    () => buildCalendarWindow(filters.startDate, filters.endDate, calendarData),
+    [filters.startDate, filters.endDate, calendarData]
   )
 
-  const months = useMemo(
-    () => buildCalendarMonths(filters.startDate, filters.endDate, filteredAwards),
-    [filters.startDate, filters.endDate, filteredAwards]
+  const matchingDays = useMemo(
+    () => Object.keys(calendarData?.days ?? {}).length,
+    [calendarData]
   )
 
-  const matchingDays = useMemo(() => {
-    const dates = new Set(filteredAwards.map((a) => a.date))
-    return dates.size
-  }, [filteredAwards])
-
-  const selectedDayAwards = useMemo(
-    () =>
-      selectedDate ? filteredAwards.filter((a) => a.date === selectedDate) : [],
-    [selectedDate, filteredAwards]
+  const selectedDayCoverage = useMemo(
+    () => (selectedDate && calendarData?.coverage[selectedDate]) || [],
+    [selectedDate, calendarData]
   )
 
   return (
@@ -146,7 +221,8 @@ export function App() {
 
           {stats && (
             <div className="text-xs text-slate-400 hidden sm:block">
-              Database: <strong className="text-slate-200">{stats.totalAwards}</strong> awards cached
+              Database: <strong className="text-slate-200">{stats.totalAwards}</strong> awards (
+              <strong className="text-slate-200">{stats.totalOffers}</strong> offers) cached
             </div>
           )}
         </div>
@@ -157,30 +233,57 @@ export function App() {
           filters={filters}
           config={config}
           stats={stats}
-          operatingAirlines={operatingAirlines}
+          operatingAirlines={calendarData?.operatingAirlines ?? []}
           onUpdate={updateFilters}
           onSelectCachedRoute={applyCachedRoute}
         />
 
         <LegendBar
+          config={config}
           loading={loading}
           error={error}
-          awardCount={filteredAwards.length}
+          awardCount={calendarData?.totalMatchingAwards ?? 0}
+          offerCount={calendarData?.totalMatchingOffers ?? 0}
           matchingDays={matchingDays}
         />
 
+        {pinnedOutbound && (
+          <PinnedOutboundBar
+            pinnedOutbound={pinnedOutbound}
+            config={config}
+            onInspect={handleSelectDate}
+            onClear={() => setPinnedOutbound(null)}
+          />
+        )}
+
         <MultiMonthGrid
-          months={months}
+          window={calendarWindow}
+          config={config}
           selectedDate={selectedDate}
-          onSelectDate={setSelectedDate}
+          pinnedOutbound={pinnedOutbound}
+          onSelectDate={handleSelectDate}
+          onShiftWindow={handleShiftWindow}
         />
       </main>
 
       <AwardDetailDrawer
         selectedDate={selectedDate}
-        awards={selectedDayAwards}
+        searchFromCity={filters.fromCity}
+        searchToCity={filters.toCity}
+        direction={filters.direction}
+        awards={drawerItems}
+        totalCount={drawerTotal}
+        hasMore={drawerHasMore}
+        truncated={drawerTruncated}
+        loading={drawerLoading}
+        coverage={selectedDayCoverage}
         config={config}
-        onClose={() => setSelectedDate(null)}
+        pinnedOutbound={pinnedOutbound}
+        onPinOutbound={(award) =>
+          setPinnedOutbound((prev) => (prev?.id === award.id ? null : award))
+        }
+        onLoadMore={handleLoadMore}
+        onClose={handleCloseDrawer}
       />
     </div>
   )

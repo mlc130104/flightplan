@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
+import { getEngineTheme } from '../src/lib/engineTheme'
 import { extractOperatingAirlines, filterAwards, parseFareTokens } from '../src/lib/filters'
-import type { AppConfig, AwardWithSegments, SearchFilters } from '../src/types'
+import {
+  computeDefaultDateRange,
+  deriveRouteDateRange,
+  sanitizePersistedFilters
+} from '../src/lib/settings'
+import type { AppConfig, AwardWithSegments, DbStats, SearchFilters } from '../src/types'
 
 const mockConfig: AppConfig = {
   engines: [
@@ -9,6 +15,7 @@ const mockConfig: AppConfig = {
       id: 'NH',
       name: 'ANA Mileage Club',
       website: 'https://www.ana.co.jp',
+      accent: 'emerald',
       fares: [
         { code: 'FS', cabin: 'first', saver: true, name: 'First' },
         { code: 'CS', cabin: 'business', saver: true, name: 'Business' }
@@ -18,6 +25,7 @@ const mockConfig: AppConfig = {
       id: 'CX',
       name: 'Cathay',
       website: 'https://www.cathaypacific.com',
+      accent: 'blue',
       fares: [
         { code: 'CS', cabin: 'business', saver: true, name: 'Business Standard' },
         { code: 'C1', cabin: 'business', saver: false, name: 'Business Choice' }
@@ -60,6 +68,7 @@ const sampleAwards: AwardWithSegments[] = [
     toCity: 'HND',
     date: '2027-01-09',
     cabin: 'business',
+    longestCabin: 'business',
     mixed: 0,
     duration: 245,
     stops: 0,
@@ -67,7 +76,11 @@ const sampleAwards: AwardWithSegments[] = [
     mileage: 35000,
     fees: '124.50 USD',
     fares: 'CS@',
+    itineraryKey: null,
+    legDirection: 'outbound',
+    capturedAt: '2027-01-01',
     updatedAt: '2027-01-01',
+    offers: [],
     segments: [
       {
         id: 1,
@@ -100,6 +113,7 @@ const sampleAwards: AwardWithSegments[] = [
     toCity: 'HKG',
     date: '2027-01-21',
     cabin: 'business',
+    longestCabin: 'business',
     mixed: 0,
     duration: 300,
     stops: 0,
@@ -107,7 +121,11 @@ const sampleAwards: AwardWithSegments[] = [
     mileage: 32000,
     fees: '102.00 USD',
     fares: 'CS+ C1+',
+    itineraryKey: null,
+    legDirection: 'inbound',
+    capturedAt: '2027-01-01',
     updatedAt: '2027-01-01',
+    offers: [],
     segments: [
       {
         id: 2,
@@ -140,6 +158,7 @@ const sampleAwards: AwardWithSegments[] = [
     toCity: 'HND',
     date: '2027-02-04',
     cabin: 'business',
+    longestCabin: 'economy',
     mixed: 1,
     duration: 410,
     stops: 1,
@@ -147,7 +166,11 @@ const sampleAwards: AwardWithSegments[] = [
     mileage: 40000,
     fees: '135.00 USD',
     fares: 'CS+',
+    itineraryKey: null,
+    legDirection: 'outbound',
+    capturedAt: '2027-01-01',
     updatedAt: '2027-01-01',
+    offers: [],
     segments: [
       {
         id: 3,
@@ -245,7 +268,6 @@ describe('filterAwards', () => {
       { ...baseFilters, selectedAirlines: ['NH'] },
       mockConfig
     )
-    // Award 3 has BR segment so it is excluded when only NH operating carrier is selected
     expect(nhOnlyOperating.map((a) => a.id)).toEqual([1])
   })
 })
@@ -257,5 +279,56 @@ describe('extractOperatingAirlines', () => {
       { code: 'CX', name: 'Cathay Pacific' },
       { code: 'BR', name: 'EVA Air' }
     ])
+  })
+})
+
+describe('Settings, Dynamic Defaults & Registry Theme (Review 09)', () => {
+  it('computes dynamic default range from current month instead of hardcoded 2027 dates', () => {
+    expect(computeDefaultDateRange('2026-12-19')).toEqual({
+      startDate: '2026-12-01',
+      endDate: '2027-02-28'
+    })
+  })
+
+  it('derives route date range from stats coverage and validates persisted engines', () => {
+    const stats: DbStats = {
+      totalRequests: 2,
+      totalAwards: 4,
+      totalOffers: 4,
+      routes: [
+        {
+          engine: 'NH',
+          fromCity: 'SFO',
+          toCity: 'HND',
+          awardCount: 2,
+          offerCount: 2,
+          checkedDatesCount: 2,
+          minDate: '2026-11-10',
+          maxDate: '2026-11-28',
+          lastCapturedAt: null,
+          lastUpdated: '2026-11-01'
+        }
+      ]
+    }
+    expect(deriveRouteDateRange(stats, 'SFO', 'HND', '2026-12-19')).toEqual({
+      startDate: '2026-11-10',
+      endDate: '2026-11-28'
+    })
+    expect(deriveRouteDateRange(stats, 'LAX', 'NRT', '2026-12-19')).toEqual({
+      startDate: '2026-12-01',
+      endDate: '2027-02-28'
+    })
+
+    const sanitized = sanitizePersistedFilters(
+      { selectedEngines: ['NH', 'REMOVED_ENGINE'] },
+      mockConfig,
+      '2026-12-19'
+    )
+    expect(sanitized.selectedEngines).toEqual(['NH'])
+  })
+
+  it('returns registry-driven theme with deterministic readable fallback for unknown engines', () => {
+    expect(getEngineTheme('NH', mockConfig.engines).swatch).toBe('bg-emerald-500')
+    expect(getEngineTheme('UNKNOWN_CARRIER', mockConfig.engines).pill).toContain('border-')
   })
 })

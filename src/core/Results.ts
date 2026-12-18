@@ -232,10 +232,15 @@ export class Results {
               cabins: awardJson.cabins,
               fare: awardJson.fare,
               quantity: awardJson.quantity,
+              requestedPassengers: awardJson.requestedPassengers,
               exact: awardJson.exact,
               waitlisted: awardJson.waitlisted,
               mileageCost: awardJson.mileageCost,
-              fees: awardJson.fees
+              fees: awardJson.fees,
+              cashAmount: awardJson.cashAmount,
+              cashCurrency: awardJson.cashCurrency,
+              pricingBasis: awardJson.pricingBasis,
+              confirmedPair: awardJson.confirmedPair
             },
             flight,
             mod.config

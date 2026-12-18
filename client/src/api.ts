@@ -1,15 +1,10 @@
-import type { AppConfig, AwardWithSegments, Cabin, DbStats, Direction } from './types'
-
-export interface SearchApiParams {
-  fromCity: string
-  toCity: string
-  startDate: string
-  endDate: string
-  direction: Direction
-  quantity: number
-  cabins: Cabin[]
-  engines?: string[]
-}
+import type {
+  AppConfig,
+  CalendarResponse,
+  DbStats,
+  SearchFilters,
+  SearchPageResult
+} from './types'
 
 async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   const res = await fetch(url, { signal })
@@ -28,6 +23,32 @@ async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   return (await res.json()) as T
 }
 
+function buildFilterQuery(filters: SearchFilters): URLSearchParams {
+  const query = new URLSearchParams({
+    fromCity: filters.fromCity.trim().toUpperCase(),
+    toCity: filters.toCity.trim().toUpperCase(),
+    startDate: filters.startDate,
+    endDate: filters.endDate,
+    direction: filters.direction,
+    quantity: String(filters.quantity),
+    maxStops: String(filters.maxStops),
+    showPartner: String(filters.showPartner),
+    showWaitlisted: String(filters.showWaitlisted),
+    showNonSaver: String(filters.showNonSaver),
+    showMixedCabin: String(filters.showMixedCabin)
+  })
+  if (filters.cabins.length > 0) {
+    query.set('cabin', filters.cabins.join(','))
+  }
+  if (filters.selectedEngines.length > 0) {
+    query.set('engine', filters.selectedEngines.join(','))
+  }
+  if (filters.selectedAirlines.length > 0) {
+    query.set('airline', filters.selectedAirlines.join(','))
+  }
+  return query
+}
+
 export function fetchConfig(signal?: AbortSignal): Promise<AppConfig> {
   return fetchJson<AppConfig>('/api/config', signal)
 }
@@ -36,23 +57,28 @@ export function fetchStats(signal?: AbortSignal): Promise<DbStats> {
   return fetchJson<DbStats>('/api/stats', signal)
 }
 
-export function searchAwards(
-  params: SearchApiParams,
+export function fetchCalendar(
+  filters: SearchFilters,
   signal?: AbortSignal
-): Promise<AwardWithSegments[]> {
-  const query = new URLSearchParams({
-    fromCity: params.fromCity.trim().toUpperCase(),
-    toCity: params.toCity.trim().toUpperCase(),
-    startDate: params.startDate,
-    endDate: params.endDate,
-    direction: params.direction,
-    quantity: String(params.quantity)
-  })
-  if (params.cabins.length > 0) {
-    query.set('cabin', params.cabins.join(','))
+): Promise<CalendarResponse> {
+  const query = buildFilterQuery(filters)
+  return fetchJson<CalendarResponse>(`/api/calendar?${query.toString()}`, signal)
+}
+
+export function searchAwardsPage(
+  filters: SearchFilters,
+  options: { date?: string; offset?: number; limit?: number } = {},
+  signal?: AbortSignal
+): Promise<SearchPageResult> {
+  const query = buildFilterQuery(filters)
+  if (options.date) {
+    query.set('date', options.date)
   }
-  if (params.engines && params.engines.length > 0) {
-    query.set('engine', params.engines.join(','))
+  if (options.offset !== undefined) {
+    query.set('offset', String(options.offset))
   }
-  return fetchJson<AwardWithSegments[]>(`/api/search?${query.toString()}`, signal)
+  if (options.limit !== undefined) {
+    query.set('limit', String(options.limit))
+  }
+  return fetchJson<SearchPageResult>(`/api/search?${query.toString()}`, signal)
 }
