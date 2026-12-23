@@ -1,0 +1,13 @@
+{
+  "modelObject": {
+    "availabilities": {
+      "upsell": {
+        "bounds": [
+          {
+            "flights": []
+          }
+        ]
+      }
+    }
+  }
+}

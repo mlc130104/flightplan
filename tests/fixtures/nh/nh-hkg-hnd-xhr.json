@@ -1,0 +1,61 @@
+{
+  "bounds": [
+    {
+      "flights": [
+        {
+          "segments": [
+            {
+              "airline": "BR",
+              "flight": "BR868",
+              "aircraft": "333",
+              "fromCity": "HKG",
+              "toCity": "TPE",
+              "date": "2027-03-10",
+              "departure": "13:40",
+              "arrival": "15:25",
+              "cabin": "business"
+            },
+            {
+              "airline": "NH",
+              "flight": "NH854",
+              "aircraft": "788",
+              "fromCity": "TPE",
+              "toCity": "HND",
+              "date": "2027-03-10",
+              "departure": "17:00",
+              "arrival": "21:30",
+              "cabin": "economy"
+            }
+          ],
+          "offers": [
+            {
+              "cabin": "first",
+              "status": "not available",
+              "mileageCost": 55000,
+              "fees": "135.00 USD"
+            },
+            {
+              "cabin": "business",
+              "cabins": ["business", "economy"],
+              "status": "Available",
+              "mileageCost": 40000,
+              "fees": "135.00 USD",
+              "pricingBasis": "per_passenger"
+            },
+            {
+              "cabin": "premium",
+              "status": "Unavailable"
+            },
+            {
+              "cabin": "economy",
+              "status": "Waitlisted",
+              "mileageCost": 20000,
+              "fees": "135.00 USD",
+              "pricingBasis": "per_passenger"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

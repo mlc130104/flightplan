@@ -1,0 +1,206 @@
+{
+  "dictionaries": {
+    "classNameDictionary": {
+      "5": "CXLocation"
+    },
+    "values": {
+      "5": {
+        "A_HKG": { "dictionaryKey": "A_HKG", "type": "A", "code": "HKG" },
+        "A_HND": { "dictionaryKey": "A_HND", "type": "A", "code": "HND" },
+        "A_KIX": { "dictionaryKey": "A_KIX", "type": "A", "code": "KIX" },
+        "A_CTS": { "dictionaryKey": "A_CTS", "type": "A", "code": "CTS" },
+        "T1_HKG": { "dictionaryKey": "T1_HKG", "type": "T", "code": "1", "parent": "A_HKG" },
+        "T3_HND": { "dictionaryKey": "T3_HND", "type": "T", "code": "3", "parent": "A_HND" },
+        "T2_KIX": { "dictionaryKey": "T2_KIX", "type": "T", "code": "2", "parent": "A_KIX" },
+        "T1_CTS": { "dictionaryKey": "T1_CTS", "type": "T", "code": "1", "parent": "A_CTS" }
+      }
+    }
+  },
+  "modelObject": {
+    "availabilities": {
+      "upsell": {
+        "bounds": [
+          {
+            "flights": [
+              {
+                "bookable": true,
+                "flightIdString": "HKG:HND_CX_STD_BUS",
+                "segments": [
+                  {
+                    "originLocation": "T1_HKG",
+                    "destinationLocation": "T3_HND",
+                    "destinationDate": 1804686600000,
+                    "numberOfStops": 0,
+                    "equipment": "359",
+                    "flightIdentifier": {
+                      "marketingAirline": "CX",
+                      "flightNumber": "548",
+                      "originDate": 1804668000000
+                    },
+                    "cabins": {
+                      "F": { "code": "F", "status": "1" },
+                      "B": { "code": "B", "status": "2" },
+                      "N": { "code": "N", "status": "4" },
+                      "E": { "code": "E", "status": "6" }
+                    }
+                  }
+                ]
+              },
+              {
+                "bookable": true,
+                "flightIdString": "HKG:HND_CX_STD_ECO",
+                "segments": [
+                  {
+                    "originLocation": "T1_HKG",
+                    "destinationLocation": "T3_HND",
+                    "destinationDate": 1804714500000,
+                    "numberOfStops": 0,
+                    "equipment": "77W",
+                    "flightIdentifier": {
+                      "marketingAirline": "CX",
+                      "flightNumber": "542",
+                      "originDate": 1804695900000
+                    },
+                    "cabins": {
+                      "B": { "code": "B", "status": "L" },
+                      "E": { "code": "E", "status": "3" },
+                      "R": { "code": "R", "status": "2" }
+                    }
+                  }
+                ]
+              },
+              {
+                "bookable": true,
+                "flightIdString": "HKG:HND:CTS_JL:JL_STD_BUS",
+                "segments": [
+                  {
+                    "originLocation": "T1_HKG",
+                    "destinationLocation": "T3_HND",
+                    "destinationDate": 1804710000000,
+                    "numberOfStops": 0,
+                    "equipment": "789",
+                    "flightIdentifier": {
+                      "marketingAirline": "JL",
+                      "flightNumber": "026",
+                      "originDate": 1804691700000
+                    },
+                    "cabins": {
+                      "F": { "code": "F", "status": "L" },
+                      "B": { "code": "B", "status": "4" },
+                      "N": { "code": "N", "status": "3" }
+                    }
+                  },
+                  {
+                    "originLocation": "T3_HND",
+                    "destinationLocation": "T1_CTS",
+                    "destinationDate": 1804755900000,
+                    "numberOfStops": 0,
+                    "equipment": "738",
+                    "flightIdentifier": {
+                      "marketingAirline": "JL",
+                      "flightNumber": "503",
+                      "originDate": 1804750200000
+                    },
+                    "cabins": {
+                      "F": { "code": "F", "status": "L" },
+                      "B": { "code": "B", "status": "2" }
+                    }
+                  }
+                ]
+              },
+              {
+                "bookable": true,
+                "flightIdString": "HKG:KIX:HND:CTS_CX:JL:JL_STD_ECO",
+                "segments": [
+                  {
+                    "originLocation": "T1_HKG",
+                    "destinationLocation": "T2_KIX",
+                    "destinationDate": 1804690800000,
+                    "numberOfStops": 0,
+                    "equipment": "32Q",
+                    "flightIdentifier": {
+                      "marketingAirline": "CX",
+                      "flightNumber": "506",
+                      "originDate": 1804673700000
+                    },
+                    "cabins": {
+                      "E": { "code": "E", "status": "5" }
+                    }
+                  },
+                  {
+                    "originLocation": "T2_KIX",
+                    "destinationLocation": "T3_HND",
+                    "destinationDate": 1804704300000,
+                    "numberOfStops": 0,
+                    "equipment": "738",
+                    "flightIdentifier": {
+                      "marketingAirline": "JL",
+                      "flightNumber": "113",
+                      "originDate": 1804699800000
+                    },
+                    "cabins": {
+                      "E": { "code": "E", "status": "3" }
+                    }
+                  },
+                  {
+                    "originLocation": "T3_HND",
+                    "destinationLocation": "T1_CTS",
+                    "destinationDate": 1804716300000,
+                    "numberOfStops": 0,
+                    "equipment": "788",
+                    "flightIdentifier": {
+                      "marketingAirline": "JL",
+                      "flightNumber": "509",
+                      "originDate": 1804710600000
+                    },
+                    "cabins": {
+                      "E": { "code": "E", "status": "4" }
+                    }
+                  }
+                ]
+              },
+              {
+                "bookable": true,
+                "flightIdString": "HKG:KIX:HND_CX:CX_STD_ECO",
+                "segments": [
+                  {
+                    "originLocation": "T1_HKG",
+                    "destinationLocation": "T2_KIX",
+                    "destinationDate": 1804693500000,
+                    "numberOfStops": 0,
+                    "equipment": "359",
+                    "flightIdentifier": {
+                      "marketingAirline": "CX",
+                      "flightNumber": "549",
+                      "originDate": 1804676400000
+                    },
+                    "cabins": {
+                      "B": { "code": "B", "status": "2" },
+                      "E": { "code": "E", "status": "2" }
+                    }
+                  },
+                  {
+                    "originLocation": "T2_KIX",
+                    "destinationLocation": "T3_HND",
+                    "destinationDate": 1804703400000,
+                    "numberOfStops": 0,
+                    "equipment": "359",
+                    "flightIdentifier": {
+                      "marketingAirline": "CX",
+                      "flightNumber": "550",
+                      "originDate": 1804698900000
+                    },
+                    "cabins": {
+                      "B": { "code": "B", "status": "X" },
+                      "E": { "code": "E", "status": "L" }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

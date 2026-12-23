@@ -41,11 +41,11 @@ This file tracks progress across sessions on the `revamp` branch. Legacy 2020 co
   - **UI Hardening**: Pinned outbound bar & cross-month return compatibility checks, longest-segment cabin prominence, dynamic defaults, 13-month window navigation, registry-driven theming, keyboard navigation, spoken ARIA summaries & focus restoration.
   - **Parser & Fixture Safety**: `normalizeAvailabilityStatus` (negative phrases checked first), `fixtureSanitizer` allowlist/pseudonymizer/PII scanner + `npm run check:fixtures`.
 - [ ] **Milestone 5 — NH (ANA Mileage Club) Engine**
-  - **5A**: Authorized offline capture / recon + anonymized allowlisted fixture (`tests/fixtures/nh/`).
-  - **5B**: `NHSearcher` & `NHParser` + offline `vitest` fixture tests + optional live verification.
+  - [x] **5A**: `NHParser` (HTML + JSON XHR) + allowlisted synthetic fixtures (`tests/fixtures/nh/`) + offline `vitest` & E2E pipeline tests (`import -> NHParser -> DB -> API/calendar`). Live connectivity unverified (deferred to 5B).
+  - [ ] **5B**: `NHSearcher` + live verification (pending ANA Akamai/auth strategy).
 - [ ] **Milestone 6 — CX (Cathay / Asia Miles) Engine**
-  - **6A**: Authorized offline capture / recon + anonymized allowlisted fixture (`tests/fixtures/cx/`).
-  - **6B**: `CXSearcher` & `CXParser` + offline `vitest` fixture tests + optional live verification.
+  - [x] **6A**: `CXParser` + allowlisted synthetic fixtures (`tests/fixtures/cx/`) + offline `vitest` & E2E pipeline tests (`import -> CXParser -> DB -> API/calendar`). Live connectivity unverified (deferred to 6B).
+  - [ ] **6B**: Interactive `auth cx` + `CXSearcher` (`redeem-flight-awards.html` -> `IBEFacade` -> sequential `TAB_ID` batching with pacing, ~20-query burst cap, bounded `ENC` rotation, and immediate WAF/bot halt) + live verification.
 
 ---
 

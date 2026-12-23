@@ -1,0 +1,10 @@
+{
+  "milesInfo": {
+    "HKG:HND_CX_STD_BUS": 32000,
+    "HKG:HND_CX_PT1_BUS": 50000
+  },
+  "pageBom": [
+    "{\"dictionaries\":{\"classNameDictionary\":{\"5\":\"CXLocation\"},\"values\":{\"5\":{\"A_HKG\":{\"dictionaryKey\":\"A_HKG\",\"type\":\"A\",\"code\":\"HKG\"},\"A_HND\":{\"dictionaryKey\":\"A_HND\",\"type\":\"A\",\"code\":\"HND\"}}}},\"modelObject\":{\"availabilities\":{\"upsell\":{\"bounds\":[{\"flights\":[{\"bookable\":true,\"flightIdString\":\"HKG:HND_CX_STD_BUS\",\"segments\":[{\"originLocation\":\"A_HKG\",\"destinationLocation\":\"A_HND\",\"destinationDate\":1804686600000,\"numberOfStops\":0,\"equipment\":\"359\",\"flightIdentifier\":{\"marketingAirline\":\"CX\",\"flightNumber\":\"548\",\"originDate\":1804668000000},\"cabins\":{\"B\":{\"code\":\"B\",\"status\":\"2\"}}}]}]}]}}}}",
+    "{\"dictionaries\":{\"classNameDictionary\":{\"5\":\"CXLocation\"},\"values\":{\"5\":{\"A_HKG\":{\"dictionaryKey\":\"A_HKG\",\"type\":\"A\",\"code\":\"HKG\"},\"A_HND\":{\"dictionaryKey\":\"A_HND\",\"type\":\"A\",\"code\":\"HND\"}}}},\"modelObject\":{\"availabilities\":{\"upsell\":{\"bounds\":[{\"flights\":[{\"bookable\":true,\"flightIdString\":\"HKG:HND_CX_PT1_BUS\",\"segments\":[{\"originLocation\":\"A_HKG\",\"destinationLocation\":\"A_HND\",\"destinationDate\":1804686600000,\"numberOfStops\":0,\"equipment\":\"359\",\"flightIdentifier\":{\"marketingAirline\":\"CX\",\"flightNumber\":\"548\",\"originDate\":1804668000000},\"cabins\":{\"B\":{\"code\":\"B\",\"status\":\"4\"}}}]}]}]}}}}"
+  ]
+}
