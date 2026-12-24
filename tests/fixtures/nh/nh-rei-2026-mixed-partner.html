@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Flight Search Results | ANA</title>
+</head>
+<body>
+  <div class="awardSelectArea">
+    <input type="radio" id="selectAward01" name="selectAward" value="1400" checked="checked" />
+    <label for="selectAward01">1 ANA Award</label>
+    <input type="radio" id="selectAward02" name="selectAward" value="1200" />
+    <label for="selectAward02">2 Star Alliance Award</label>
+  </div>
+
+  <select name="boardingClass">
+    <option value="CFF1" selected="selected">Economy</option>
+    <option value="CFF4">Premium Economy</option>
+    <option value="CFF2">Business</option>
+    <option value="CFF3">First</option>
+  </select>
+
+  <div class="selectItineraryOutbound">
+    <h3>Depart</h3>
+    <div class="itineraryDate"><em>Jan 20</em></div>
+
+    <div class="itinModeAvailabilityResult">
+      <img src="/rei21a/images/icon_award_family_01_on.png" alt="ANA Award" />
+      <p class="flagWait">Waitlisted</p>
+      <div class="timeSchedule">
+        <div class="flightSchedule">
+          <div class="airportDeparture">Tokyo (Haneda)<span class="terminalInfoDeparture">Terminal: 3</span></div>
+          <div class="timeDeparture">00:05</div>
+          <div class="airportArrival"><span>Singapore</span><span class="terminalInfoArrival">Terminal: 2</span></div>
+          <div class="timeArrival">06:35</div>
+          <div class="detailInformation">NH843 <a>789</a> Operated by ANA Economy Class</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="itinModeAvailabilityResult selected">
+      <img src="/rei21a/images/icon_award_family_01_on.png" alt="ANA Award" />
+      <div class="timeSchedule">
+        <div class="flightSchedule">
+          <div class="airportDeparture">Tokyo (Narita)<span class="terminalInfoDeparture">Terminal: 1</span></div>
+          <div class="timeDeparture">18:05</div>
+          <div class="airportArrival"><span>Singapore</span><span class="terminalInfoArrival">Terminal: 2</span></div>
+          <div class="timeArrival">00:40<span>+1day</span></div>
+          <div class="detailInformation">NH801 <a>789</a> Operated by ANA Economy Class</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="itinModeAvailabilityResult deactive" aria-disabled="true">
+      <img src="/rei21a/images/icon_award_family_02.png" alt="Star Alliance Award" />
+      <div class="timeSchedule">
+        <div class="flightSchedule">
+          <div class="airportDeparture">Tokyo (Haneda)<span class="terminalInfoDeparture">Terminal: 3</span></div>
+          <div class="timeDeparture">10:35</div>
+          <div class="airportArrival"><span>Bangkok (BKK)</span></div>
+          <div class="timeArrival">15:40</div>
+          <div class="detailInformation">NH877 <a>788</a> Operated by ANA Economy Class</div>
+        </div>
+        <div class="flightSchedule">
+          <div class="airportDeparture">Bangkok (BKK)</div>
+          <div class="timeDeparture">17:20</div>
+          <div class="airportArrival"><span>Singapore</span><span class="terminalInfoArrival">Terminal: 1</span></div>
+          <div class="timeArrival">20:45</div>
+          <div class="detailInformation">TG403 <a>359</a> Operated by Thai Airways International Economy Class</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="itinModeAvailabilityResult deactive" aria-disabled="true">
+      <img src="/rei21a/images/icon_award_family_02.png" alt="Star Alliance Award" />
+      <div class="timeSchedule">
+        <div class="flightSchedule">
+          <div class="airportDeparture">Tokyo (Haneda)<span class="terminalInfoDeparture">Terminal: 3</span></div>
+          <div class="timeDeparture">09:35</div>
+          <div class="airportArrival"><span>Kuala Lumpur</span></div>
+          <div class="timeArrival">16:25</div>
+          <div class="detailInformation">NH885 <a>789</a> Operated by ANA Economy Class</div>
+        </div>
+        <div class="flightSchedule">
+          <div class="airportDeparture">Kuala Lumpur</div>
+          <div class="timeDeparture">18:30</div>
+          <div class="airportArrival"><span>Singapore</span></div>
+          <div class="timeArrival">19:40</div>
+          <div class="detailInformation">SQ103 <a>7M8</a> Operated by Singapore Airlines Economy Class</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="footerPricing">
+    Required mileage 15,000 Miles | Taxes/Fees/Charges/Airline Charges JPY 38,730 | For 1 passenger(s)
+  </div>
+</body>
+</html>

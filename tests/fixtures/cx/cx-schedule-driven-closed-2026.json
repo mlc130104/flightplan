@@ -1,0 +1,89 @@
+{
+  "milesInfo": {
+    "HKG:LHR_CX_STD_BUS": 91000,
+    "HKG:LHR_CX_STD_ECO": 27000
+  },
+  "pageBom": {
+    "dictionaries": {
+      "classNameDictionary": {
+        "5": "CXLocation"
+      },
+      "values": {
+        "5": {
+          "A_HKG": { "dictionaryKey": "A_HKG", "type": "A", "code": "HKG" },
+          "A_LHR": { "dictionaryKey": "A_LHR", "type": "A", "code": "LHR" },
+          "T1_HKG": { "dictionaryKey": "T1_HKG", "type": "T", "code": "1", "parent": "A_HKG" },
+          "T5_LHR": { "dictionaryKey": "T5_LHR", "type": "T", "code": "5", "parent": "A_LHR" }
+        }
+      }
+    },
+    "modelObject": {
+      "step": "SCHEDULE_DRIVEN",
+      "isContainingErrors": false,
+      "messages": [
+        {
+          "source": "BE",
+          "type": "WARNING",
+          "code": "5003",
+          "text": "The requested cabin class is full or not available in at least one of the options listed below. (5003)"
+        }
+      ],
+      "availabilities": {
+        "upsell": {
+          "bounds": [
+            {
+              "flights": [
+                {
+                  "bookable": true,
+                  "flightIdString": "HKG:LHR_CX_STD_BUS",
+                  "segments": [
+                    {
+                      "originLocation": "T1_HKG",
+                      "destinationLocation": "T5_LHR",
+                      "destinationDate": 1809440400000,
+                      "numberOfStops": 0,
+                      "equipment": "359",
+                      "flightIdentifier": {
+                        "marketingAirline": "CX",
+                        "flightNumber": "251",
+                        "originDate": 1809393600000
+                      },
+                      "cabins": {
+                        "F": { "code": "F", "status": "C" },
+                        "B": { "code": "B", "status": "C" },
+                        "N": { "code": "N", "status": "N" },
+                        "R": { "code": "R", "status": "9" }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "bookable": false,
+                  "flightIdString": "HKG:LHR_BA_STD_BUS",
+                  "segments": [
+                    {
+                      "originLocation": "T1_HKG",
+                      "destinationLocation": "T5_LHR",
+                      "destinationDate": 1809440400000,
+                      "numberOfStops": 0,
+                      "equipment": "789",
+                      "flightIdentifier": {
+                        "marketingAirline": "BA",
+                        "flightNumber": "032",
+                        "originDate": 1809393600000
+                      },
+                      "cabins": {
+                        "F": { "code": "F", "status": "C" },
+                        "B": { "code": "B", "status": "C" }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -42,10 +42,10 @@ This file tracks progress across sessions on the `revamp` branch. Legacy 2020 co
   - **Parser & Fixture Safety**: `normalizeAvailabilityStatus` (negative phrases checked first), `fixtureSanitizer` allowlist/pseudonymizer/PII scanner + `npm run check:fixtures`.
 - [ ] **Milestone 5 — NH (ANA Mileage Club) Engine**
   - [x] **5A**: `NHParser` (HTML + JSON XHR) + allowlisted synthetic fixtures (`tests/fixtures/nh/`) + offline `vitest` & E2E pipeline tests (`import -> NHParser -> DB -> API/calendar`). Live connectivity unverified (deferred to 5B).
-  - [ ] **5B**: `NHSearcher` + live verification (pending ANA Akamai/auth strategy).
+  - [x] **5B (Code-Complete; Live Verification Pending)**: `NHParser` 2026 `rei*` card DOM + `NHSearcher` (`nh@2.0`, dynamic `/rei*/`, `THROTTLING_PROFILES.slow`, human-like UI input, client-side award radio pricing, `±1` day arrow `modify()`, DOM-only reCAPTCHA halt) + sanitized 2026 fixtures & mocked-`Page` unit tests. Live `auth nh` + `search nh` verification pending (T2.4).
 - [ ] **Milestone 6 — CX (Cathay / Asia Miles) Engine**
   - [x] **6A**: `CXParser` + allowlisted synthetic fixtures (`tests/fixtures/cx/`) + offline `vitest` & E2E pipeline tests (`import -> CXParser -> DB -> API/calendar`). Live connectivity unverified (deferred to 6B).
-  - [ ] **6B**: Interactive `auth cx` + `CXSearcher` (`redeem-flight-awards.html` -> `IBEFacade` -> sequential `TAB_ID` batching with pacing, ~20-query burst cap, bounded `ENC` rotation, and immediate WAF/bot halt) + live verification.
+  - [x] **6B (Code-Complete; Live Verification Pending)**: `CXParser` 2026 dual-mode (`CALENDAR` + `SCHEDULE_DRIVEN` + `milesInfo/v2.0`) + `CXSearcher` (`cx@2.0`, `IBEFacade`, `THROTTLING_PROFILES.normal`, `li.date-card` `modify()` with 18-query cap, WAF/Queue-IT halt) + sanitized 2026 fixtures & mocked-`Page` unit tests. Live `auth cx` + `search cx` verification pending (T1.4).
 
 ---
 

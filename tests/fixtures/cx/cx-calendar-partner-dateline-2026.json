@@ -1,0 +1,142 @@
+{
+  "milesInfo": {
+    "LHR:MAN:HKG_BA:CX_STD_BUS:BUS": 93000,
+    "HKG:SFO_CX_STD_PEY": 50000
+  },
+  "pageBom": {
+    "dictionaries": {
+      "classNameDictionary": {
+        "5": "CXLocation"
+      },
+      "values": {
+        "5": {
+          "A_LHR": { "dictionaryKey": "A_LHR", "type": "A", "code": "LHR" },
+          "A_MAN": { "dictionaryKey": "A_MAN", "type": "A", "code": "MAN" },
+          "A_HKG": { "dictionaryKey": "A_HKG", "type": "A", "code": "HKG" },
+          "A_SFO": { "dictionaryKey": "A_SFO", "type": "A", "code": "SFO" },
+          "T5_LHR": { "dictionaryKey": "T5_LHR", "type": "T", "code": "5", "parent": "A_LHR" },
+          "T2_MAN": { "dictionaryKey": "T2_MAN", "type": "T", "code": "2", "parent": "A_MAN" },
+          "T1_HKG": { "dictionaryKey": "T1_HKG", "type": "T", "code": "1", "parent": "A_HKG" },
+          "TI_SFO": { "dictionaryKey": "TI_SFO", "type": "T", "code": "I", "parent": "A_SFO" }
+        }
+      }
+    },
+    "modelObject": {
+      "step": "CALENDAR",
+      "isContainingErrors": false,
+      "milesInfoMap": {
+        "LHR:MAN:HKG_BA:CX_STD_BUS:BUS": "0_0",
+        "HKG:SFO_CX_STD_PEY": "0_1"
+      },
+      "availabilities": {
+        "upsell": {
+          "bounds": [
+            {
+              "flights": [
+                {
+                  "id": 0,
+                  "bookable": true,
+                  "segments": [
+                    {
+                      "originLocation": "T5_LHR",
+                      "destinationLocation": "T2_MAN",
+                      "destinationDate": 1809458100000,
+                      "numberOfStops": 0,
+                      "equipment": "320",
+                      "flightIdentifier": {
+                        "marketingAirline": "BA",
+                        "flightNumber": "1358",
+                        "originDate": 1809453600000
+                      }
+                    },
+                    {
+                      "originLocation": "T2_MAN",
+                      "destinationLocation": "T1_HKG",
+                      "destinationDate": 1809534000000,
+                      "numberOfStops": 0,
+                      "equipment": "359",
+                      "flightIdentifier": {
+                        "marketingAirline": "CX",
+                        "flightNumber": "216",
+                        "originDate": 1809466200000
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": 1,
+                  "bookable": true,
+                  "segments": [
+                    {
+                      "originLocation": "T1_HKG",
+                      "destinationLocation": "TI_SFO",
+                      "destinationDate": 1809384000000,
+                      "numberOfStops": 0,
+                      "equipment": "77W",
+                      "flightIdentifier": {
+                        "marketingAirline": "CX",
+                        "flightNumber": "872",
+                        "originDate": 1809393000000
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "associations": {
+            "BUSSTD_0": {
+              "recoId": 20,
+              "boundAssociations": [{ "lsa": 2, "flightId": 0, "fareFamily": "BUSSTD" }]
+            },
+            "PEYSTD_1": {
+              "recoId": 21,
+              "boundAssociations": [{ "lsa": 1, "flightId": 1, "fareFamily": "PEYSTD" }]
+            }
+          },
+          "recommendations": {
+            "20": {
+              "rbdsPerBound": [
+                {
+                  "segmentRBDs": {
+                    "0": { "code": "U", "isWaitlisted": false },
+                    "1": { "code": "U", "isWaitlisted": false }
+                  }
+                }
+              ],
+              "recommendationPrice": {
+                "pricePerTravellerTypes": {
+                  "ADT": {
+                    "quantity": 1,
+                    "priceForOneTravellerOfThisType": {
+                      "totalTaxes": { "cashAmount": { "amount": 4383, "currency": "HKD" } }
+                    }
+                  }
+                }
+              }
+            },
+            "21": {
+              "rbdsPerBound": [
+                {
+                  "segmentRBDs": {
+                    "0": { "code": "Z", "isWaitlisted": false }
+                  }
+                }
+              ],
+              "recommendationPrice": {
+                "pricePerTravellerTypes": {
+                  "ADT": {
+                    "quantity": 1,
+                    "priceForOneTravellerOfThisType": {
+                      "totalTaxes": { "cashAmount": { "amount": 1240, "currency": "HKD" } }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

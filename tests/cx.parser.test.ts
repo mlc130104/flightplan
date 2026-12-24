@@ -316,4 +316,138 @@ describe('CXParser & Offline Pipeline (Milestone 6A)', () => {
     expect(calRes.body.totalMatchingAwards).toBe(0)
     expect(calRes.body.coverage['2027-03-10'][0].state).toBe('checked-empty')
   })
+
+  it('parses 2026 CALENDAR multi-cabin mode with associations.lsa, taxes, waitlists, and multi-seg milesInfo', async () => {
+    const raw = JSON.parse(
+      fs.readFileSync(path.join(FIXTURES_DIR, 'cx-calendar-multicabin-2026.json'), 'utf8')
+    )
+    const query = new Query({
+      fromCity: 'HKG',
+      toCity: 'NRT',
+      departDate: '2027-05-04',
+      cabin: 'business',
+      quantity: 1
+    })
+    const results = new Results('CX', query, null)
+    await results.saveJSON('results', raw)
+
+    expect(results.ok).toBe(true)
+    expect(results.flights).toHaveLength(2)
+
+    const cx524 = results.flights[0]
+    expect(cx524.segments[0].flight).toBe('CX524')
+    expect(cx524.awards.map((a) => `${a.fare.code}:${a.quantity}:${a.exact}:${a.mileageCost}:${a.fees}:${a.pricingBasis}`)).toEqual([
+      'CS:5:true:33000:1057 HKD:per_passenger',
+      'WS:3:true:23000:1057 HKD:per_passenger',
+      'YS:7:true:13000:1057 HKD:per_passenger'
+    ])
+
+    const cx488 = results.flights[1]
+    expect(cx488.segments.map((s) => s.flight)).toEqual(['CX488', 'CX450'])
+    const cs = cx488.awards.find((a) => a.fare.code === 'CS')!
+    expect(cs.waitlisted).toBe(true)
+    expect(cs.exact).toBe(false)
+    expect(cs.mileageCost).toBe(33000)
+    expect(cs.fees).toBe('980 HKD')
+
+    const ys = cx488.awards.find((a) => a.fare.code === 'YS')!
+    expect(ys.waitlisted).toBe(false)
+    expect(ys.exact).toBe(true)
+    expect(ys.quantity).toBe(4)
+    expect(ys.mileageCost).toBe(13000)
+  })
+
+  it('deduplicates 2026 CALENDAR Return paired associations and extracts per-pax ADT taxes', async () => {
+    const raw = JSON.parse(
+      fs.readFileSync(path.join(FIXTURES_DIR, 'cx-calendar-return-2026.json'), 'utf8')
+    )
+    const query = new Query({
+      fromCity: 'HKG',
+      toCity: 'TPE',
+      departDate: '2027-05-04',
+      returnDate: '2027-05-08',
+      cabin: 'business',
+      quantity: 2
+    })
+    const results = new Results('CX', query, null)
+    await results.saveJSON('results', raw)
+
+    expect(results.ok).toBe(true)
+    expect(results.flights).toHaveLength(2)
+
+    const outFlight = results.flights[0]
+    expect(outFlight.segments[0].flight).toBe('CX494')
+    expect(outFlight.awards).toHaveLength(1)
+    expect(outFlight.awards[0].fare.code).toBe('CS')
+    expect(outFlight.awards[0].quantity).toBe(8)
+    expect(outFlight.awards[0].fees).toBe('682 HKD')
+    expect(outFlight.awards[0].mileageCost).toBe(16000)
+    expect(outFlight.awards[0].pricingBasis).toBe('per_passenger')
+
+    const inFlight = results.flights[1]
+    expect(inFlight.segments[0].flight).toBe('CX479')
+    expect(inFlight.awards).toHaveLength(1)
+    expect(inFlight.awards[0].fare.code).toBe('YS')
+    expect(inFlight.awards[0].quantity).toBe(9)
+    expect(inFlight.awards[0].fees).toBe('682 HKD')
+    expect(inFlight.awards[0].mileageCost).toBe(9000)
+  })
+
+  it('parses 2026 CALENDAR mixed-carrier partner flights and positive/negative dateline lagDays', async () => {
+    const raw = JSON.parse(
+      fs.readFileSync(path.join(FIXTURES_DIR, 'cx-calendar-partner-dateline-2026.json'), 'utf8')
+    )
+    const query = new Query({
+      fromCity: 'LHR',
+      toCity: 'HKG',
+      departDate: '2027-05-04',
+      cabin: 'business',
+      quantity: 1,
+      partners: true
+    })
+    const results = new Results('CX', query, null)
+    await results.saveJSON('results', raw)
+
+    expect(results.ok).toBe(true)
+    expect(results.flights).toHaveLength(2)
+
+    const baCx = results.flights.find((f) => f.segments[0].flight === 'BA1358')!
+    expect(baCx.segments.map((s) => `${s.flight}:${s.fromCity}->${s.toCity}:${s.lagDays}`)).toEqual([
+      'BA1358:LHR->MAN:0',
+      'CX216:MAN->HKG:1'
+    ])
+    expect(baCx.awards[0].partner).toBe(true)
+    expect(baCx.awards[0].mileageCost).toBe(93000)
+    expect(baCx.awards[0].fees).toBe('4383 HKD')
+
+    const cx872 = results.flights.find((f) => f.segments[0].flight === 'CX872')!
+    expect(cx872.segments[0].flight).toBe('CX872')
+    expect(cx872.segments[0].toCity).toBe('SFO')
+    expect(cx872.segments[0].lagDays).toBe(-1)
+    expect(cx872.awards[0].fare.code).toBe('WS')
+    expect(cx872.awards[0].mileageCost).toBe(50000)
+  })
+
+  it('handles 2026 SCHEDULE_DRIVEN status C (Closed) and WARNING 5003 without throwing ParserError', async () => {
+    const raw = JSON.parse(
+      fs.readFileSync(path.join(FIXTURES_DIR, 'cx-schedule-driven-closed-2026.json'), 'utf8')
+    )
+    const query = new Query({
+      fromCity: 'HKG',
+      toCity: 'LHR',
+      departDate: '2027-05-04',
+      cabin: 'business',
+      quantity: 1
+    })
+    const results = new Results('CX', query, null)
+    await results.saveJSON('results', raw)
+
+    expect(results.ok).toBe(true)
+    expect(results.flights).toHaveLength(1)
+    expect(results.flights[0].segments[0].flight).toBe('CX251')
+    expect(results.flights[0].awards).toHaveLength(1)
+    expect(results.flights[0].awards[0].fare.code).toBe('YS')
+    expect(results.flights[0].awards[0].quantity).toBe(9)
+    expect(results.flights[0].awards[0].mileageCost).toBe(27000)
+  })
 })

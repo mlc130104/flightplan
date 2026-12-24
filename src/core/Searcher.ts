@@ -138,7 +138,7 @@ export abstract class Searcher {
     if ((status >= 200 && status < 300) || status === 304) {
       return
     }
-    if (status === 403) {
+    if (status === 403 || status === 429 || status === 503) {
       this.engine._triggerCooldown()
       throw new BlockedAccessError()
     }

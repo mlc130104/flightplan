@@ -1,13 +1,8 @@
-import type { Page } from 'playwright'
-
 import { EngineConfig } from '../../core/Config.js'
 import { CABINS, THROTTLING_PROFILES } from '../../core/consts.js'
-import type { Engine } from '../../core/Engine.js'
-import type { Query } from '../../core/Query.js'
-import type { Results } from '../../core/Results.js'
-import { Searcher } from '../../core/Searcher.js'
 import type { EngineModule } from '../registry.js'
 import { CXParser } from './parser.js'
+import { CXSearcher } from './searcher.js'
 
 export const cxConfig = new EngineConfig({
   id: 'CX',
@@ -15,10 +10,11 @@ export const cxConfig = new EngineConfig({
   homeURL: 'https://www.cathaypacific.com/cx/en_HK.html',
   searchURL: 'https://www.cathaypacific.com/cx/en_HK/book-a-trip/redeem-flights/redeem-flight-awards.html',
   accent: 'blue',
-  parserVersion: 'cx@1.0',
+  parserVersion: 'cx@2.0',
   waitUntil: 'domcontentloaded',
   validation: { minDays: 1, maxDays: 355 },
-  throttling: THROTTLING_PROFILES.fast,
+  throttling: THROTTLING_PROFILES.normal,
+  modifiable: ['departDate', 'returnDate'],
   loginRequired: true,
   roundtripOptimized: false,
   fares: [
@@ -37,23 +33,8 @@ export const cxConfig = new EngineConfig({
   ]
 })
 
-class CxSearcherPlaceholder extends Searcher {
-  constructor(engine: Engine) {
-    super(engine)
-  }
-
-  async isLoggedIn(_page: Page): Promise<boolean> {
-    // Full login detection will be implemented in Milestone 6B
-    return false
-  }
-
-  async search(_page: Page, _query: Query, _results: Results): Promise<void> {
-    throw new Error('CX live searcher will be implemented in Milestone 6B')
-  }
-}
-
 export const cxEngineModule: EngineModule = {
   config: cxConfig,
-  createSearcher: (engine) => new CxSearcherPlaceholder(engine),
+  createSearcher: (engine) => new CXSearcher(engine),
   createParser: (config) => new CXParser(config.id, config)
 }

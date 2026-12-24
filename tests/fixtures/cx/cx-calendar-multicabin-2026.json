@@ -1,0 +1,198 @@
+{
+  "milesInfo": {
+    "HKG:NRT_CX_STD_ECO": 13000,
+    "HKG:NRT_CX_STD_PEY": 23000,
+    "HKG:NRT_CX_STD_BUS": 33000,
+    "HKG:TPE:NRT_CX:CX_STD_ECO:ECO": 13000,
+    "HKG:TPE:NRT_CX:CX_STD_BUS:BUS": 33000
+  },
+  "pageBom": {
+    "dictionaries": {
+      "classNameDictionary": {
+        "5": "CXLocation"
+      },
+      "values": {
+        "5": {
+          "A_HKG": { "dictionaryKey": "A_HKG", "type": "A", "code": "HKG" },
+          "A_NRT": { "dictionaryKey": "A_NRT", "type": "A", "code": "NRT" },
+          "A_TPE": { "dictionaryKey": "A_TPE", "type": "A", "code": "TPE" },
+          "T1_HKG": { "dictionaryKey": "T1_HKG", "type": "T", "code": "1", "parent": "A_HKG" },
+          "T2_NRT": { "dictionaryKey": "T2_NRT", "type": "T", "code": "2", "parent": "A_NRT" },
+          "T1_TPE": { "dictionaryKey": "T1_TPE", "type": "T", "code": "1", "parent": "A_TPE" }
+        }
+      }
+    },
+    "modelObject": {
+      "step": "CALENDAR",
+      "isContainingErrors": false,
+      "milesInfoMap": {
+        "HKG:NRT_CX_STD_ECO": "0_0",
+        "HKG:NRT_CX_STD_PEY": "0_0",
+        "HKG:NRT_CX_STD_BUS": "0_0",
+        "HKG:TPE:NRT_CX:CX_STD_ECO:ECO": "0_1",
+        "HKG:TPE:NRT_CX:CX_STD_BUS:BUS": "0_1"
+      },
+      "availabilities": {
+        "upsell": {
+          "bounds": [
+            {
+              "flights": [
+                {
+                  "id": 0,
+                  "bookable": true,
+                  "segments": [
+                    {
+                      "originLocation": "T1_HKG",
+                      "destinationLocation": "T2_NRT",
+                      "destinationDate": 1809412200000,
+                      "numberOfStops": 0,
+                      "equipment": "359",
+                      "flightIdentifier": {
+                        "marketingAirline": "CX",
+                        "flightNumber": "524",
+                        "originDate": 1809393600000
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": 1,
+                  "bookable": true,
+                  "segments": [
+                    {
+                      "originLocation": "T1_HKG",
+                      "destinationLocation": "T1_TPE",
+                      "destinationDate": 1809424800000,
+                      "numberOfStops": 0,
+                      "equipment": "32Q",
+                      "flightIdentifier": {
+                        "marketingAirline": "CX",
+                        "flightNumber": "488",
+                        "originDate": 1809412200000
+                      }
+                    },
+                    {
+                      "originLocation": "T1_TPE",
+                      "destinationLocation": "T2_NRT",
+                      "destinationDate": 1809440400000,
+                      "numberOfStops": 0,
+                      "equipment": "359",
+                      "flightIdentifier": {
+                        "marketingAirline": "CX",
+                        "flightNumber": "450",
+                        "originDate": 1809424800000
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "associations": {
+            "ECOSTD_0": {
+              "recoId": 10,
+              "boundAssociations": [{ "lsa": 7, "flightId": 0, "fareFamily": "ECOSTD" }]
+            },
+            "PEYSTD_0": {
+              "recoId": 11,
+              "boundAssociations": [{ "lsa": 3, "flightId": 0, "fareFamily": "PEYSTD" }]
+            },
+            "BUSSTD_0": {
+              "recoId": 12,
+              "boundAssociations": [{ "lsa": 5, "flightId": 0, "fareFamily": "BUSSTD" }]
+            },
+            "ECOSTD_1": {
+              "recoId": 13,
+              "boundAssociations": [{ "lsa": 4, "flightId": 1, "fareFamily": "ECOSTD" }]
+            },
+            "BUSSTD_1": {
+              "recoId": 14,
+              "boundAssociations": [{ "lsa": 2, "flightId": 1, "fareFamily": "BUSSTD" }]
+            }
+          },
+          "recommendations": {
+            "10": {
+              "rbdsPerBound": [{ "segmentRBDs": { "0": { "code": "X", "isWaitlisted": false } } }],
+              "recommendationPrice": {
+                "pricePerTravellerTypes": {
+                  "ADT": {
+                    "quantity": 1,
+                    "priceForOneTravellerOfThisType": {
+                      "totalTaxes": { "cashAmount": { "amount": 1057, "currency": "HKD" } }
+                    }
+                  }
+                }
+              }
+            },
+            "11": {
+              "rbdsPerBound": [{ "segmentRBDs": { "0": { "code": "Z", "isWaitlisted": false } } }],
+              "recommendationPrice": {
+                "pricePerTravellerTypes": {
+                  "ADT": {
+                    "quantity": 1,
+                    "priceForOneTravellerOfThisType": {
+                      "totalTaxes": { "cashAmount": { "amount": 1057, "currency": "HKD" } }
+                    }
+                  }
+                }
+              }
+            },
+            "12": {
+              "rbdsPerBound": [{ "segmentRBDs": { "0": { "code": "U", "isWaitlisted": false } } }],
+              "recommendationPrice": {
+                "pricePerTravellerTypes": {
+                  "ADT": {
+                    "quantity": 1,
+                    "priceForOneTravellerOfThisType": {
+                      "totalTaxes": { "cashAmount": { "amount": 1057, "currency": "HKD" } }
+                    }
+                  }
+                }
+              }
+            },
+            "13": {
+              "rbdsPerBound": [
+                {
+                  "segmentRBDs": {
+                    "0": { "code": "X", "isWaitlisted": false },
+                    "1": { "code": "X", "isWaitlisted": false }
+                  }
+                }
+              ],
+              "recommendationPrice": {
+                "pricePerTravellerTypes": {
+                  "ADT": {
+                    "quantity": 1,
+                    "priceForOneTravellerOfThisType": {
+                      "totalTaxes": { "cashAmount": { "amount": 980, "currency": "HKD" } }
+                    }
+                  }
+                }
+              }
+            },
+            "14": {
+              "rbdsPerBound": [
+                {
+                  "segmentRBDs": {
+                    "0": { "code": "U", "isWaitlisted": true },
+                    "1": { "code": "U", "isWaitlisted": false }
+                  }
+                }
+              ],
+              "recommendationPrice": {
+                "pricePerTravellerTypes": {
+                  "ADT": {
+                    "quantity": 1,
+                    "priceForOneTravellerOfThisType": {
+                      "totalTaxes": { "cashAmount": { "amount": 980, "currency": "HKD" } }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

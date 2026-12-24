@@ -29,6 +29,8 @@ interface CxSegmentEntry {
 }
 
 interface CxFlightEntry {
+  id?: string | number
+  flightId?: string | number
   bookable?: boolean
   flightIdString?: string
   segments?: CxSegmentEntry[]
@@ -36,6 +38,44 @@ interface CxFlightEntry {
 
 interface CxBoundEntry {
   flights?: CxFlightEntry[]
+}
+
+interface CxBoundAssociation {
+  lsa?: number
+  flightId?: string | number
+  fareFamily?: string
+}
+
+interface CxUpsellAssociation {
+  recoId?: string | number
+  boundAssociations?: CxBoundAssociation[]
+}
+
+interface CxCashAmount {
+  amount?: number
+  currency?: string
+}
+
+interface CxTravellerPrice {
+  quantity?: number
+  priceForOneTravellerOfThisType?: {
+    totalTaxes?: { cashAmount?: CxCashAmount }
+  }
+  priceForAllTravellersOfThisType?: {
+    totalTaxes?: { cashAmount?: CxCashAmount }
+  }
+}
+
+interface CxUpsellRecommendation {
+  rbdsPerBound?: Array<{
+    segmentRBDs?: Record<string, { code?: string; isWaitlisted?: boolean } | undefined>
+  }>
+  recommendationPrice?: {
+    price?: {
+      totalTaxes?: { cashAmount?: CxCashAmount }
+    }
+    pricePerTravellerTypes?: Record<string, CxTravellerPrice | undefined>
+  }
 }
 
 interface CxLocationDictEntry {
@@ -53,10 +93,13 @@ interface CxPageBom {
   modelObject?: {
     step?: string
     isContainingErrors?: boolean
-    messages?: Array<{ text?: string; subText?: string }>
+    messages?: Array<{ source?: string; type?: string; code?: string; text?: string; subText?: string }>
+    milesInfoMap?: Record<string, string>
     availabilities?: {
       upsell?: {
         bounds?: CxBoundEntry[]
+        associations?: Record<string, CxUpsellAssociation | undefined>
+        recommendations?: Record<string, CxUpsellRecommendation | undefined>
       }
     }
   }
@@ -98,7 +141,23 @@ const MILES_CABIN_MAP: Record<Cabin, string> = {
   first: 'FIR'
 }
 
+const FARE_FAMILY_CABIN_MAP: Record<string, Cabin> = {
+  ECO: 'economy',
+  PEY: 'premium',
+  BUS: 'business',
+  FIR: 'first'
+}
+
 const CABIN_DISPLAY_ORDER: Cabin[] = ['first', 'business', 'premium', 'economy']
+
+interface CalendarAwardCandidate {
+  cabin: Cabin
+  tierSuffix: string
+  quantity: number
+  waitlisted: boolean
+  fees: string | null
+  fareFamily: string
+}
 
 export class CXParser extends Parser {
   parse(results: Results): Array<Flight | Award> {
@@ -121,9 +180,29 @@ export class CXParser extends Parser {
     const allFlights: Flight[] = []
 
     for (const pageBom of pageBoms) {
-      this.validatePageBom(pageBom)
+      if (!this.validatePageBom(pageBom)) {
+        continue
+      }
       const locationMap = this.buildLocationMap(pageBom)
-      const bounds = pageBom.modelObject?.availabilities?.upsell?.bounds ?? []
+      const upsell = pageBom.modelObject?.availabilities?.upsell
+      const bounds = upsell?.bounds ?? []
+      const hasCalendarData =
+        Boolean(upsell?.associations && Object.keys(upsell.associations).length > 0) &&
+        Boolean(upsell?.recommendations)
+
+      if (hasCalendarData) {
+        allFlights.push(
+          ...this.parseCalendarBounds(
+            bounds,
+            upsell!.associations!,
+            upsell!.recommendations!,
+            locationMap,
+            milesInfo,
+            pageBom.modelObject?.milesInfoMap
+          )
+        )
+        continue
+      }
 
       for (const bound of bounds) {
         for (const flightEntry of bound.flights ?? []) {
@@ -175,7 +254,7 @@ export class CXParser extends Parser {
     throw new ParserError('Unexpected CX response structure: missing pageBom/modelObject')
   }
 
-  private validatePageBom(pageBom: CxPageBom): void {
+  private validatePageBom(pageBom: CxPageBom): boolean {
     const model = pageBom.modelObject
     if (!model) {
       throw new ParserError('Unexpected CX pageBom structure: missing modelObject')
@@ -188,8 +267,15 @@ export class CXParser extends Parser {
       throw new ParserError(msg)
     }
     if (!Array.isArray(model.availabilities?.upsell?.bounds)) {
+      const hasWarning = model.messages?.some(
+        (m) => m.type === 'WARNING' || m.code === '5003'
+      )
+      if (hasWarning) {
+        return false
+      }
       throw new ParserError('Unexpected CX response structure: missing availabilities bounds')
     }
+    return true
   }
 
   private buildLocationMap(pageBom: CxPageBom): Map<string, string> {
@@ -244,20 +330,11 @@ export class CXParser extends Parser {
     return info?.icao ?? equipment.trim().toUpperCase()
   }
 
-  private parseFlightEntry(
-    entry: CxFlightEntry,
-    locationMap: Map<string, string>,
-    milesInfo?: Record<string, number>
-  ): Flight | null {
-    if (entry.bookable === false) {
-      return null
-    }
-    const rawSegments = entry.segments
-    if (!Array.isArray(rawSegments) || rawSegments.length === 0) {
-      throw new ParserError('CX flight entry is missing segments')
-    }
-
-    const segments = rawSegments.map((seg) => {
+  private buildSegments(
+    rawSegments: CxSegmentEntry[],
+    locationMap: Map<string, string>
+  ): Segment[] {
+    return rawSegments.map((seg) => {
       const fid = seg.flightIdentifier
       const airline = fid.marketingAirline.trim().toUpperCase()
       const flightNum = String(fid.flightNumber).trim()
@@ -287,6 +364,284 @@ export class CXParser extends Parser {
         lagDays: daysBetween(depDate, arrDate)
       })
     })
+  }
+
+  private parseFareFamily(fareFamily: string): { cabin: Cabin; tierSuffix: string } | null {
+    const upper = fareFamily.trim().toUpperCase()
+    const match = /^(ECO|PEY|BUS|FIR)(STD|PT1|PT2A|PT2)$/.exec(upper)
+    if (!match) return null
+    const cabin = FARE_FAMILY_CABIN_MAP[match[1]]
+    const tierSuffix = TIER_SUFFIX_MAP[match[2]]
+    if (!cabin || !tierSuffix) return null
+    return { cabin, tierSuffix }
+  }
+
+  private extractRecommendationFees(reco: CxUpsellRecommendation | undefined): string | null {
+    const price = reco?.recommendationPrice
+    if (!price) return null
+
+    const adt = price.pricePerTravellerTypes?.ADT
+    const perPaxCash = adt?.priceForOneTravellerOfThisType?.totalTaxes?.cashAmount
+    if (perPaxCash && typeof perPaxCash.amount === 'number' && perPaxCash.amount >= 0 && perPaxCash.currency) {
+      if (perPaxCash.amount === 0) return null
+      return `${perPaxCash.amount} ${perPaxCash.currency.trim().toUpperCase()}`
+    }
+
+    const totalCash = price.price?.totalTaxes?.cashAmount
+    if (totalCash && typeof totalCash.amount === 'number' && totalCash.amount > 0 && totalCash.currency) {
+      const paxCount =
+        typeof adt?.quantity === 'number' && adt.quantity > 0
+          ? adt.quantity
+          : this.query.quantity
+      const perPax = paxCount > 1 ? Math.round((totalCash.amount / paxCount) * 100) / 100 : totalCash.amount
+      return `${perPax} ${totalCash.currency.trim().toUpperCase()}`
+    }
+
+    return null
+  }
+
+  private lookupMiles(
+    cabin: Cabin,
+    tierSuffix: string,
+    segCount: number,
+    milesInfo?: Record<string, number>,
+    flightIdString?: string,
+    boundIndex?: number,
+    flightIndex?: number,
+    milesInfoMap?: Record<string, string>,
+    flightEntryId?: string | number
+  ): number | null {
+    if (!milesInfo) return null
+    const targetCabinToken = MILES_CABIN_MAP[cabin]
+    const targetTierToken = Object.entries(TIER_SUFFIX_MAP).find(([, s]) => s === tierSuffix)?.[0]
+
+    // 1. Check milesInfoMap ("routeKey": "0_2,0_1,0_0")
+    if (milesInfoMap && boundIndex !== undefined && flightIndex !== undefined) {
+      const targetIndices = new Set<string>([`${boundIndex}_${flightIndex}`])
+      if (flightEntryId !== undefined) {
+        targetIndices.add(`${boundIndex}_${flightEntryId}`)
+      }
+      for (const [routeKey, indexList] of Object.entries(milesInfoMap)) {
+        const indices = indexList.split(',').map((s) => s.trim())
+        if (!indices.some((idx) => targetIndices.has(idx))) continue
+        const matchesCabin =
+          routeKey.includes(`_${targetCabinToken}`) || routeKey.includes(`:${targetCabinToken}`)
+        const matchesTier = !targetTierToken || routeKey.includes(`_${targetTierToken}_`)
+        if (matchesCabin && matchesTier) {
+          const val = milesInfo[routeKey]
+          if (typeof val === 'number' && val > 0) {
+            return val
+          }
+        }
+      }
+    }
+
+    // 2. Check flightIdString (1-seg prefix_CABIN and multi-seg prefix_CABIN:CABIN:...)
+    if (flightIdString) {
+      const parts = flightIdString.split('_')
+      if (parts.length >= 2) {
+        const basePrefix = parts.slice(0, -1).join('_')
+        const singleKey = `${basePrefix}_${targetCabinToken}`
+        if (typeof milesInfo[singleKey] === 'number' && milesInfo[singleKey] > 0) {
+          return milesInfo[singleKey]
+        }
+        if (segCount > 1) {
+          const multiSuffix = Array(segCount).fill(targetCabinToken).join(':')
+          const multiKey = `${basePrefix}_${multiSuffix}`
+          if (typeof milesInfo[multiKey] === 'number' && milesInfo[multiKey] > 0) {
+            return milesInfo[multiKey]
+          }
+        }
+        // Also support 2-part suffix like HKG:TPE:NRT_CX:CX_STD_ECO:ECO
+        const twoPartKey = `${basePrefix}_${targetCabinToken}:${targetCabinToken}`
+        if (typeof milesInfo[twoPartKey] === 'number' && milesInfo[twoPartKey] > 0) {
+          return milesInfo[twoPartKey]
+        }
+      }
+    }
+
+    return null
+  }
+
+  private parseCalendarBounds(
+    bounds: CxBoundEntry[],
+    associations: Record<string, CxUpsellAssociation | undefined>,
+    recommendations: Record<string, CxUpsellRecommendation | undefined>,
+    locationMap: Map<string, string>,
+    milesInfo?: Record<string, number>,
+    milesInfoMap?: Record<string, string>
+  ): Flight[] {
+    // Map boundIndex -> flightIndex -> deduped Map<fareFamily, CalendarAwardCandidate>
+    const perBoundCandidates = new Map<number, Map<number, Map<string, CalendarAwardCandidate>>>()
+
+    const resolveFlightIndex = (boundIndex: number, flightId: string | number): number => {
+      const flights = bounds[boundIndex]?.flights ?? []
+      const byId = flights.findIndex(
+        (f) =>
+          (f.flightId !== undefined && String(f.flightId) === String(flightId)) ||
+          (f.id !== undefined && String(f.id) === String(flightId))
+      )
+      if (byId >= 0) return byId
+      const numeric = Number(flightId)
+      if (Number.isInteger(numeric) && numeric >= 0 && numeric < flights.length) {
+        return numeric
+      }
+      return -1
+    }
+
+    for (const assoc of Object.values(associations)) {
+      if (!assoc || !Array.isArray(assoc.boundAssociations)) continue
+      const reco =
+        assoc.recoId !== undefined
+          ? recommendations[String(assoc.recoId)]
+          : undefined
+      const fees = this.extractRecommendationFees(reco)
+
+      assoc.boundAssociations.forEach((ba, boundIndex) => {
+        if (!ba.fareFamily || ba.flightId === undefined) return
+        const parsedFamily = this.parseFareFamily(ba.fareFamily)
+        if (!parsedFamily) return
+
+        const flightIndex = resolveFlightIndex(boundIndex, ba.flightId)
+        if (flightIndex < 0) return
+
+        const segRBDs = reco?.rbdsPerBound?.[boundIndex]?.segmentRBDs
+        const waitlisted = segRBDs
+          ? Object.values(segRBDs).some((seg) => seg?.isWaitlisted === true)
+          : false
+
+        const lsa = typeof ba.lsa === 'number' && ba.lsa > 0 ? ba.lsa : 0
+        if (lsa === 0 && !waitlisted) return
+
+        const quantity = lsa > 0 ? lsa : this.query.quantity
+        const key = ba.fareFamily.trim().toUpperCase()
+
+        let boundMap = perBoundCandidates.get(boundIndex)
+        if (!boundMap) {
+          boundMap = new Map()
+          perBoundCandidates.set(boundIndex, boundMap)
+        }
+        let flightMap = boundMap.get(flightIndex)
+        if (!flightMap) {
+          flightMap = new Map()
+          boundMap.set(flightIndex, flightMap)
+        }
+
+        const existing = flightMap.get(key)
+        if (
+          !existing ||
+          (existing.waitlisted && !waitlisted) ||
+          (existing.waitlisted === waitlisted && quantity > existing.quantity)
+        ) {
+          flightMap.set(key, {
+            cabin: parsedFamily.cabin,
+            tierSuffix: parsedFamily.tierSuffix,
+            quantity,
+            waitlisted,
+            fees,
+            fareFamily: key
+          })
+        }
+      })
+    }
+
+    const flightsOut: Flight[] = []
+
+    bounds.forEach((bound, boundIndex) => {
+      const boundCandidates = perBoundCandidates.get(boundIndex)
+      if (!boundCandidates) return
+
+      const rawFlights = bound.flights ?? []
+      rawFlights.forEach((entry, flightIndex) => {
+        if (entry.bookable === false) return
+        const candidateMap = boundCandidates.get(flightIndex)
+        if (!candidateMap || candidateMap.size === 0) return
+
+        const rawSegments = entry.segments
+        if (!Array.isArray(rawSegments) || rawSegments.length === 0) {
+          throw new ParserError('CX flight entry is missing segments')
+        }
+
+        const segments = this.buildSegments(rawSegments, locationMap)
+        const partner = this.isPartner(segments)
+
+        const sortedCandidates = [...candidateMap.values()].sort(
+          (a, b) =>
+            CABIN_DISPLAY_ORDER.indexOf(a.cabin) - CABIN_DISPLAY_ORDER.indexOf(b.cabin)
+        )
+
+        const awards: Award[] = []
+        for (const cand of sortedCandidates) {
+          if (cand.waitlisted && partner) continue
+
+          const fare = this.config.fares.find(
+            (f) => f.cabin === cand.cabin && f.code.endsWith(cand.tierSuffix)
+          )
+          if (!fare) {
+            throw new ParserError(
+              `Missing CX fare definition for ${cand.cabin} / tier ${cand.tierSuffix}`
+            )
+          }
+
+          const mileageCost = this.lookupMiles(
+            cand.cabin,
+            cand.tierSuffix,
+            segments.length,
+            milesInfo,
+            entry.flightIdString,
+            boundIndex,
+            flightIndex,
+            milesInfoMap,
+            entry.id ?? entry.flightId
+          )
+
+          const pricingBasis: 'per_passenger' | null =
+            mileageCost !== null || cand.fees !== null ? 'per_passenger' : null
+
+          awards.push(
+            new Award(
+              {
+                engine: this.id,
+                partner,
+                fare,
+                cabins: Array(segments.length).fill(cand.cabin),
+                quantity: cand.quantity,
+                requestedPassengers: this.query.quantity,
+                exact: !cand.waitlisted,
+                waitlisted: cand.waitlisted,
+                mileageCost,
+                fees: cand.fees,
+                pricingBasis
+              },
+              null,
+              this.config
+            )
+          )
+        }
+
+        if (awards.length > 0) {
+          flightsOut.push(new Flight(segments, awards))
+        }
+      })
+    })
+
+    return flightsOut
+  }
+
+  private parseFlightEntry(
+    entry: CxFlightEntry,
+    locationMap: Map<string, string>,
+    milesInfo?: Record<string, number>
+  ): Flight | null {
+    if (entry.bookable === false) {
+      return null
+    }
+    const rawSegments = entry.segments
+    if (!Array.isArray(rawSegments) || rawSegments.length === 0) {
+      throw new ParserError('CX flight entry is missing segments')
+    }
+
+    const segments = this.buildSegments(rawSegments, locationMap)
 
     const partner = this.isPartner(segments)
     const tierSuffix = this.resolveTierSuffix(entry.flightIdString)
@@ -308,19 +663,14 @@ export class CXParser extends Parser {
         throw new ParserError(`Missing CX fare definition for ${cabin} / tier ${tierSuffix}`)
       }
 
-      let mileageCost: number | null = null
-      let pricingBasis: 'per_passenger' | null = null
-      if (milesInfo && entry.flightIdString) {
-        const parts = entry.flightIdString.split('_')
-        if (parts.length >= 2) {
-          parts[parts.length - 1] = MILES_CABIN_MAP[cabin]
-          const val = milesInfo[parts.join('_')]
-          if (typeof val === 'number' && val > 0) {
-            mileageCost = val
-            pricingBasis = 'per_passenger'
-          }
-        }
-      }
+      const mileageCost = this.lookupMiles(
+        cabin,
+        tierSuffix,
+        segments.length,
+        milesInfo,
+        entry.flightIdString
+      )
+      const pricingBasis: 'per_passenger' | null = mileageCost !== null ? 'per_passenger' : null
 
       awards.push(
         new Award(
@@ -375,7 +725,7 @@ export class CXParser extends Parser {
       throw new ParserError(`Invalid CX cabin status type: ${typeof rawStatus}`)
     }
     const trimmed = rawStatus.trim().toUpperCase()
-    if (trimmed === '' || trimmed === 'N' || trimmed === 'X' || trimmed === '0') {
+    if (trimmed === '' || trimmed === 'N' || trimmed === 'X' || trimmed === 'C' || trimmed === '0') {
       return { kind: 'unavailable' }
     }
     if (trimmed === 'L') {

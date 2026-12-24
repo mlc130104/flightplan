@@ -247,4 +247,115 @@ describe('NHParser & Offline Pipeline (Milestone 5A)', () => {
     expect(calAfterEmpty.body.totalMatchingAwards).toBe(0)
     expect(calAfterEmpty.body.coverage['2027-03-10'][0].state).toBe('checked-empty')
   })
+
+  it('parses 2026 rei* card DOM: .flagWait-only waitlist, .deactive partner open, +1day lagDays, and awardPricing sidecar', async () => {
+    const html = fs.readFileSync(
+      path.join(FIXTURES_DIR, 'nh-rei-2026-mixed-partner.html'),
+      'utf8'
+    )
+    const query = new Query({
+      fromCity: 'TYO',
+      toCity: 'SIN',
+      departDate: '2027-01-20',
+      cabin: 'economy',
+      quantity: 1,
+      partners: true
+    })
+    const results = new Results('NH', query, null)
+    await results.saveJSON('awardPricing', {
+      '01': { mileageCost: 15000, fees: '38730 JPY', pricingBasis: 'per_passenger' },
+      '02': { mileageCost: 19000, fees: '40360 JPY', pricingBasis: 'per_passenger' }
+    })
+    await results.saveHTML('results', html)
+
+    expect(results.ok).toBe(true)
+    expect(results.flights).toHaveLength(4)
+
+    // NH843: .flagWait WITHOUT .deactive -> waitlisted=true
+    const nh843 = results.flights.find((f) => f.segments[0].flight === 'NH843')!
+    expect(nh843.awards[0].waitlisted).toBe(true)
+    expect(nh843.awards[0].mileageCost).toBe(15000)
+    expect(nh843.awards[0].fees).toBe('38730 JPY')
+
+    // NH801: open + <span>+1day</span> -> lagDays=1
+    const nh801 = results.flights.find((f) => f.segments[0].flight === 'NH801')!
+    expect(nh801.segments[0].lagDays).toBe(1)
+    expect(nh801.awards[0].waitlisted).toBe(false)
+
+    // NH877+TG403 & NH885+SQ103: .deactive WITHOUT .flagWait -> OPEN Star Alliance partner awards!
+    const nh877 = results.flights.find((f) => f.segments[0].flight === 'NH877')!
+    expect(nh877.segments.map((s) => `${s.flight}:${s.fromCity}-${s.toCity}`)).toEqual([
+      'NH877:HND-BKK',
+      'TG403:BKK-SIN'
+    ])
+    expect(nh877.awards[0].waitlisted).toBe(false)
+    expect(nh877.awards[0].partner).toBe(true)
+    expect(nh877.awards[0].mileageCost).toBe(19000)
+    expect(nh877.awards[0].fees).toBe('40360 JPY')
+
+    const nh885 = results.flights.find((f) => f.segments[0].flight === 'NH885')!
+    expect(nh885.segments.map((s) => `${s.flight}:${s.fromCity}-${s.toCity}`)).toEqual([
+      'NH885:HND-KUL',
+      'SQ103:KUL-SIN'
+    ])
+    expect(nh885.awards[0].waitlisted).toBe(false)
+    expect(nh885.awards[0].partner).toBe(true)
+  })
+
+  it('parses 2026 rei* transpacific UA/NH mixed-carrier cards, empty modal, and reCAPTCHA block', async () => {
+    const uaHtml = fs.readFileSync(
+      path.join(FIXTURES_DIR, 'nh-rei-2026-transpacific-ua.html'),
+      'utf8'
+    )
+    const query = new Query({
+      fromCity: 'TYO',
+      toCity: 'SFO',
+      departDate: '2027-01-20',
+      cabin: 'economy',
+      quantity: 1,
+      partners: true
+    })
+
+    const uaResults = new Results('NH', query, null)
+    await uaResults.saveHTML('results', uaHtml)
+    expect(uaResults.ok).toBe(true)
+    expect(uaResults.flights).toHaveLength(3)
+
+    const nh008 = uaResults.flights.find((f) => f.segments[0].flight === 'NH008')!
+    expect(nh008.awards[0].waitlisted).toBe(true)
+    // family 01 has no footer when family 02 is active and no sidecar
+    expect(nh008.awards[0].mileageCost).toBeNull()
+
+    const ua838 = uaResults.flights.find((f) => f.segments[0].flight === 'UA838')!
+    expect(ua838.awards[0].waitlisted).toBe(false)
+    expect(ua838.awards[0].partner).toBe(true)
+    expect(ua838.awards[0].mileageCost).toBe(25000)
+    expect(ua838.awards[0].fees).toBe('74970 JPY')
+
+    const mixed = uaResults.flights.find((f) => f.segments[0].flight === 'NH126')!
+    expect(mixed.segments).toHaveLength(2)
+    expect(mixed.segments[1].flight).toBe('UA1210')
+    expect(mixed.segments[1].lagDays).toBe(1)
+
+    // Empty modal E_A01P01_0006 returns [] cleanly
+    const emptyHtml = fs.readFileSync(
+      path.join(FIXTURES_DIR, 'nh-rei-2026-empty-modal.html'),
+      'utf8'
+    )
+    const emptyResults = new Results('NH', query, null)
+    await emptyResults.saveHTML('results', emptyHtml)
+    expect(emptyResults.ok).toBe(true)
+    expect(emptyResults.flights).toEqual([])
+
+    // reCAPTCHA block throws ParserError
+    const captchaHtml = fs.readFileSync(
+      path.join(FIXTURES_DIR, 'nh-rei-2026-captcha-block.html'),
+      'utf8'
+    )
+    const captchaResults = new Results('NH', query, null)
+    await captchaResults.saveHTML('results', captchaHtml)
+    expect(captchaResults.flights).toEqual([])
+    expect(captchaResults.ok).toBe(false)
+    expect(captchaResults.error).toBeInstanceOf(ParserError)
+  })
 })

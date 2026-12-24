@@ -1,13 +1,8 @@
-import type { Page } from 'playwright'
-
 import { EngineConfig } from '../../core/Config.js'
 import { CABINS, THROTTLING_PROFILES } from '../../core/consts.js'
-import type { Engine } from '../../core/Engine.js'
-import type { Query } from '../../core/Query.js'
-import type { Results } from '../../core/Results.js'
-import { Searcher } from '../../core/Searcher.js'
 import type { EngineModule } from '../registry.js'
 import { NHParser } from './parser.js'
+import { NHSearcher } from './searcher.js'
 
 export const nhConfig = new EngineConfig({
   id: 'NH',
@@ -15,12 +10,13 @@ export const nhConfig = new EngineConfig({
   homeURL: 'https://www.ana.co.jp/en/us/',
   searchURL: 'https://www.ana.co.jp/en/us/',
   accent: 'emerald',
-  parserVersion: 'nh@1.0',
+  parserVersion: 'nh@2.0',
   waitUntil: 'domcontentloaded',
   validation: { minDays: 1, maxDays: 355 },
-  throttling: THROTTLING_PROFILES.fast,
+  throttling: THROTTLING_PROFILES.slow,
   loginRequired: true,
   roundtripOptimized: false,
+  modifiable: ['departDate', 'returnDate'],
   fares: [
     { code: 'FS', cabin: CABINS.first, saver: true, name: 'First' },
     { code: 'CS', cabin: CABINS.business, saver: true, name: 'Business' },
@@ -29,23 +25,8 @@ export const nhConfig = new EngineConfig({
   ]
 })
 
-class NhSearcherPlaceholder extends Searcher {
-  constructor(engine: Engine) {
-    super(engine)
-  }
-
-  async isLoggedIn(_page: Page): Promise<boolean> {
-    // Full login detection will be implemented in Milestone 5B
-    return false
-  }
-
-  async search(_page: Page, _query: Query, _results: Results): Promise<void> {
-    throw new Error('NH live searcher will be implemented in Milestone 5B')
-  }
-}
-
 export const nhEngineModule: EngineModule = {
   config: nhConfig,
-  createSearcher: (engine) => new NhSearcherPlaceholder(engine),
+  createSearcher: (engine) => new NHSearcher(engine),
   createParser: (config) => new NHParser(config.id, config)
 }
