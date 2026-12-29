@@ -5,7 +5,7 @@ import { parseCashFees } from '../core/Award.js'
 import { computeLongestSegmentCabin } from '../core/parserUtils.js'
 import type { Cabin } from '../types.js'
 
-export const LATEST_SCHEMA_VERSION = 2
+export const LATEST_SCHEMA_VERSION = 3
 
 export class UnsupportedSchemaVersionError extends Error {
   constructor(
@@ -142,6 +142,38 @@ const V2_TABLES_SQL = `
     isConfirmedPair INTEGER NOT NULL DEFAULT 0,
     updatedAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
+
+  CREATE TABLE IF NOT EXISTS scratchpad_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    pinKey TEXT NOT NULL UNIQUE,
+    role TEXT NOT NULL DEFAULT 'primary',
+    engine TEXT NOT NULL,
+    cabin TEXT NOT NULL,
+    flightDate TEXT NOT NULL,
+    fromCity TEXT NOT NULL,
+    toCity TEXT NOT NULL,
+    departure TEXT NOT NULL,
+    arrival TEXT NOT NULL,
+    duration INTEGER,
+    stops INTEGER NOT NULL DEFAULT 0,
+    totalLagDays INTEGER NOT NULL DEFAULT 0,
+    flightDesignators TEXT NOT NULL,
+    carrierLabel TEXT NOT NULL,
+    aircraftLabel TEXT,
+    physicalFlightKey TEXT NOT NULL,
+    snapshotMileage INTEGER,
+    snapshotFees TEXT,
+    snapshotCashAmount REAL,
+    snapshotCashCurrency TEXT,
+    snapshotSeatsKnown INTEGER,
+    snapshotSeatsExact INTEGER NOT NULL DEFAULT 0,
+    snapshotStatus TEXT NOT NULL DEFAULT 'open',
+    snapshotMixed INTEGER NOT NULL DEFAULT 0,
+    snapshotLongestCabin TEXT,
+    pinnedCapturedAt TEXT,
+    createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updatedAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
 `
 
 const V2_INDEXES_SQL = `
@@ -174,6 +206,9 @@ const V2_INDEXES_SQL = `
 
   CREATE INDEX IF NOT EXISTS idx_requests_latest
     ON requests(isLatestSuccess, status, capturedAt);
+
+  CREATE INDEX IF NOT EXISTS idx_scratchpad_date_dep
+    ON scratchpad_items(flightDate, departure, id);
 `
 
 function addMissingColumn(
@@ -321,6 +356,24 @@ export function initializeSchema(
   if (!isMemory && options.dbPath && fs.existsSync(options.dbPath)) {
     backupPath = `${options.dbPath}.v${fromVersion}.bak.${Date.now()}`
     fs.copyFileSync(options.dbPath, backupPath)
+  }
+
+  // Fast additive v2 -> v3 migration (creates scratchpad_items without touching requests/awards/offers)
+  if (fromVersion === 2) {
+    db.exec('BEGIN;')
+    try {
+      db.exec(V2_TABLES_SQL)
+      db.exec(V2_INDEXES_SQL)
+      if (options.failMigrationForTest) {
+        throw new Error('Simulated migration failure for rollback verification')
+      }
+      db.exec(`PRAGMA user_version = ${LATEST_SCHEMA_VERSION};`)
+      db.exec('COMMIT;')
+    } catch (err) {
+      db.exec('ROLLBACK;')
+      throw err
+    }
+    return { fromVersion, toVersion: LATEST_SCHEMA_VERSION, backupPath }
   }
 
   db.exec('BEGIN;')

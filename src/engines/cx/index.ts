@@ -17,6 +17,9 @@ export const cxConfig = new EngineConfig({
   modifiable: ['departDate', 'returnDate'],
   loginRequired: true,
   roundtripOptimized: false,
+  supportedMetros: {
+    TYO: ['HND', 'NRT']
+  },
   fares: [
     { code: 'FS', cabin: CABINS.first, saver: true, name: 'First Standard' },
     { code: 'F1', cabin: CABINS.first, saver: false, name: 'First Choice' },

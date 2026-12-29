@@ -7,12 +7,13 @@ import type { Results } from '../../core/Results.js'
 import {
   BlockedAccessError,
   BotDetectedError,
+  BurstLimitError,
   LoginFailedError,
   Searcher,
   SearcherError
 } from '../../core/Searcher.js'
 import { daysBetween } from '../../core/utils.js'
-import type { Cabin, PricingBasis } from '../../types.js'
+import type { BurstQuotaStatus, Cabin, PricingBasis } from '../../types.js'
 
 const RE_REI_PREFIX = /\/(rei[0-9a-z]+)\//i
 const RE_MILEAGE = /Required mileage\s+([\d,]+)\s+Miles/i
@@ -74,13 +75,41 @@ export function parseNhFooterText(text: string): NhAwardPricingEntry {
   return { mileageCost, fees, pricingBasis }
 }
 
-export class NHSearcher extends Searcher {
-  private searchCount = 0
-  private readonly maxSearchesPerRun: number
+export const DEFAULT_NH_MAX_BURST_SEARCHES = 5
+export const DEFAULT_NH_BURST_WINDOW_MS = 20 * 60 * 1000
 
-  constructor(engine: Engine, maxSearchesPerRun = 5) {
+export class NHSearcher extends Searcher {
+  private requestTimestamps: number[] = []
+  private readonly maxSearchesPerRun: number
+  private readonly burstWindowMs: number
+
+  constructor(
+    engine: Engine,
+    maxSearchesPerRun = DEFAULT_NH_MAX_BURST_SEARCHES,
+    burstWindowMs = DEFAULT_NH_BURST_WINDOW_MS
+  ) {
     super(engine)
     this.maxSearchesPerRun = maxSearchesPerRun
+    this.burstWindowMs = burstWindowMs
+  }
+
+  private pruneBurstWindow(now = Date.now()): void {
+    this.requestTimestamps = this.requestTimestamps.filter((ts) => now - ts < this.burstWindowMs)
+  }
+
+  override getQuotaStatus(now = Date.now()): BurstQuotaStatus {
+    this.pruneBurstWindow(now)
+    const used = this.requestTimestamps.length
+    const remaining = Math.max(0, this.maxSearchesPerRun - used)
+    const resetAt =
+      used > 0 ? new Date(this.requestTimestamps[0] + this.burstWindowMs).toISOString() : null
+    return {
+      limit: this.maxSearchesPerRun,
+      used,
+      remaining,
+      windowMs: this.burstWindowMs,
+      resetAt
+    }
   }
 
   async isLoggedIn(page: Page): Promise<boolean> {
@@ -139,7 +168,7 @@ export class NHSearcher extends Searcher {
         await paxSelect.selectOption(String(query.quantity))
       }
 
-      this.searchCount += 1
+      this.requestTimestamps.push(Date.now())
       const searchBtn = page
         .locator('button:has-text("Search"), input[type="submit"][value*="Search" i]')
         .first()
@@ -188,7 +217,7 @@ export class NHSearcher extends Searcher {
 
     this.enforceSearchCap()
     const targetEm = DateTime.fromISO(query.departDate, { zone: 'utc' }).toFormat('MMM d')
-    this.searchCount += 1
+    this.requestTimestamps.push(Date.now())
 
     await arrowBtn.click()
     await page
@@ -203,12 +232,12 @@ export class NHSearcher extends Searcher {
     return true
   }
 
-  private enforceSearchCap(): void {
-    if (this.searchCount >= this.maxSearchesPerRun) {
+  private enforceSearchCap(now = Date.now()): void {
+    this.pruneBurstWindow(now)
+    if (this.requestTimestamps.length >= this.maxSearchesPerRun) {
+      const resetAt = new Date(this.requestTimestamps[0] + this.burstWindowMs).toISOString()
       this.engine._triggerCooldown()
-      throw new SearcherError(
-        `NH per-run search cap (${this.maxSearchesPerRun}) reached to prevent reCAPTCHA triggers`
-      )
+      throw new BurstLimitError('NH', this.maxSearchesPerRun, resetAt)
     }
   }
 
@@ -224,36 +253,57 @@ export class NHSearcher extends Searcher {
       return
     }
 
-    const awardLink = page.locator('a:has-text("Award Reservation")').first()
-    if ((await awardLink.count()) > 0) {
-      await Promise.all([
-        page.waitForLoadState('domcontentloaded').catch(() => {}),
-        awardLink.click()
-      ])
-      const nextPrefix = extractReiPrefix(page.url())
-      if (nextPrefix && !page.url().includes('award_search_roundtrip_input.xhtml')) {
-        await this.goto(buildNhSearchInputUrl(nextPrefix))
+    // Expand "Use Miles" / "ANA Mileage Club" menu if Award Reservation link is tucked inside navigation
+    await this.clickIfVisible(
+      'button:has-text("Use Miles"), button:has-text("ANA Mileage Club"), a:has-text("Use Miles")',
+      600
+    )
+
+    const awardCandidates = [
+      'a:has-text("Award Reservation")',
+      'a:has-text("International Award")',
+      'a[href*="award_search_roundtrip_input"]',
+      'a[href*="international_asw/pages/award"]'
+    ]
+
+    for (const selector of awardCandidates) {
+      const awardLink = page.locator(selector).first()
+      if ((await awardLink.count()) > 0) {
+        await Promise.all([
+          page.waitForLoadState('domcontentloaded').catch(() => {}),
+          awardLink.click()
+        ])
+        const nextPrefix = extractReiPrefix(page.url())
+        if (nextPrefix && !page.url().includes('award_search_roundtrip_input.xhtml')) {
+          await this.goto(buildNhSearchInputUrl(nextPrefix))
+        }
+        return
       }
-      return
     }
 
     throw new SearcherError(`Unable to resolve dynamic NH /rei*/ prefix from URL: ${currentUrl}`)
   }
 
   private async fillAirportField(page: Page, selector: string, iata: string): Promise<void> {
+    const upper = iata.trim().toUpperCase()
     const input = page.locator(selector).first()
     await input.waitFor({ state: 'visible' })
     await input.click()
     await input.fill('')
-    await input.type(iata, { delay: 80 })
+    await input.type(upper, { delay: 80 })
 
-    const suggestItem = page.locator(`#suggest_${iata}, [role="option"]:has-text("${iata}")`).first()
+    const suggestItem = page
+      .locator(
+        `#suggest_${upper}, [role="option"]:has-text("(${upper})"), li[id^="suggest_"]:has-text("(${upper})")`
+      )
+      .first()
     try {
       await suggestItem.waitFor({ state: 'visible', timeout: 3000 })
       await suggestItem.click()
     } catch {
-      await input.press('ArrowDown')
-      await input.press('Enter')
+      throw new SearcherError(
+        `ANA airport dropdown did not expose an exact match for "${upper}" (refusing blind ArrowDown fallback)`
+      )
     }
   }
 
@@ -267,17 +317,54 @@ export class NHSearcher extends Searcher {
     await input.click()
 
     const monthHeading = page.locator(`h4:has-text("${targetMonth}")`).first()
-    if ((await monthHeading.count()) > 0) {
-      const dayLink = page
-        .locator(`a:text-is("${targetDay}"), button:text-is("${targetDay}")`)
+    if ((await monthHeading.count()) === 0) {
+      const nextMonthBtn = page
+        .locator('a.calNext, button:has-text("Next month"), a.ui-datepicker-next')
         .first()
-      if ((await dayLink.count()) > 0) {
-        await dayLink.click()
-        return
+      for (let step = 0; step < 12; step++) {
+        if ((await monthHeading.count()) > 0) break
+        if ((await nextMonthBtn.count()) === 0) break
+        await nextMonthBtn.click()
       }
     }
 
-    // Fallback: type date directly via Playwright keystrokes (never mutate hidden fields)
+    if ((await monthHeading.count()) > 0) {
+      // Scope day click strictly inside the matching month container first so multi-month popups never pick the wrong month
+      const scopedDaySelectors = [
+        `div:has(> h4:has-text("${targetMonth}")) a:text-is("${targetDay}")`,
+        `div:has(> h4:has-text("${targetMonth}")) button:text-is("${targetDay}")`,
+        `section:has(h4:has-text("${targetMonth}")) a:text-is("${targetDay}")`,
+        `table:has(caption:has-text("${targetMonth}")) a:text-is("${targetDay}")`
+      ]
+      for (const scopedSel of scopedDaySelectors) {
+        const scopedLink = page.locator(scopedSel).first()
+        if ((await scopedLink.count()) > 0) {
+          await scopedLink.click()
+          return
+        }
+      }
+
+      // Single-month fallback only if exactly one calendar month heading is rendered
+      const totalHeadings = await page.locator('h4').count()
+      if (totalHeadings <= 1) {
+        const dayLink = page
+          .locator(`a:text-is("${targetDay}"), button:text-is("${targetDay}")`)
+          .first()
+        if ((await dayLink.count()) > 0) {
+          await dayLink.click()
+          return
+        }
+      }
+    }
+
+    const isReadonly = (await input.getAttribute('readonly')) !== null
+    if (isReadonly) {
+      throw new SearcherError(
+        `Unable to locate calendar date ${isoDate} (${targetMonth}) in NH readonly date picker`
+      )
+    }
+
+    // Fallback for editable inputs only (never mutate hidden fields via page.evaluate)
     await input.fill('')
     await input.type(dt.toFormat('MM/dd/yyyy'), { delay: 60 })
   }

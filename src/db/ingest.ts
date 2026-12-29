@@ -5,6 +5,7 @@ import type { Award } from '../core/Award.js'
 import type { Flight } from '../core/Flight.js'
 import { computeLongestSegmentCabin } from '../core/parserUtils.js'
 import { Results, type AssetEntry } from '../core/Results.js'
+import { matchesAirportOrMetro } from '../data/metros.js'
 import '../engines/index.js'
 import { getEngineModule } from '../engines/registry.js'
 import type {
@@ -128,8 +129,8 @@ function inferLegDirection(
     reqFrom &&
     reqTo &&
     reqFrom.toUpperCase() !== reqTo.toUpperCase() &&
-    flightFrom.toUpperCase() === reqTo.toUpperCase() &&
-    flightTo.toUpperCase() === reqFrom.toUpperCase()
+    matchesAirportOrMetro(flightFrom, reqTo) &&
+    matchesAirportOrMetro(flightTo, reqFrom)
   ) {
     return 'inbound'
   }

@@ -65,6 +65,8 @@ export function useSearchSettings(stats: DbStats | null, config: AppConfig | nul
       ...prev,
       fromCity: best.fromCity,
       toCity: best.toCity,
+      fromCities: [best.fromCity],
+      toCities: [best.toCity],
       startDate,
       endDate
     }))
@@ -72,7 +74,24 @@ export function useSearchSettings(stats: DbStats | null, config: AppConfig | nul
   }, [autoSeededFromStats, stats])
 
   const updateFilters = useCallback((patch: Partial<SearchFilters>) => {
-    setFilters((prev) => ({ ...prev, ...patch }))
+    setFilters((prev) => {
+      const next: SearchFilters = { ...prev, ...patch }
+      if (patch.fromCities && patch.fromCities.length > 0) {
+        next.fromCities = patch.fromCities.slice(0, 4)
+        next.fromCity = next.fromCities[0]
+      } else if (patch.fromCity) {
+        next.fromCity = patch.fromCity.trim().toUpperCase()
+        next.fromCities = [next.fromCity]
+      }
+      if (patch.toCities && patch.toCities.length > 0) {
+        next.toCities = patch.toCities.slice(0, 4)
+        next.toCity = next.toCities[0]
+      } else if (patch.toCity) {
+        next.toCity = patch.toCity.trim().toUpperCase()
+        next.toCities = [next.toCity]
+      }
+      return next
+    })
   }, [])
 
   const applyCachedRoute = useCallback(
@@ -82,6 +101,8 @@ export function useSearchSettings(stats: DbStats | null, config: AppConfig | nul
         ...prev,
         fromCity: route.fromCity,
         toCity: route.toCity,
+        fromCities: [route.fromCity],
+        toCities: [route.toCity],
         startDate,
         endDate,
         selectedAirlines: []

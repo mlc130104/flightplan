@@ -7,6 +7,7 @@ import { getEngineModule } from '../engines/registry.js'
 import { ingestParsedAwards, saveResultsRequest } from '../db/ingest.js'
 import type { FlightplanDb } from '../db/repository.js'
 import type { Cabin, RequestScopeKey } from '../types.js'
+import { defaultHarUrlMatchForEngine, DEFAULT_SEARCH_SETTINGS } from './defaults.js'
 import { Query } from './Query.js'
 import { Results } from './Results.js'
 import { validAirportCode, validDate } from './utils.js'
@@ -28,6 +29,26 @@ export interface OfflineImportOptions {
   inputPath?: string
   harPath?: string
   urlMatch?: string
+}
+
+export interface OfflineBufferImportOptions {
+  engine: string
+  fromCity: string
+  toCity: string
+  departDate: string
+  returnDate?: string | null
+  cabin?: Cabin | null
+  quantity?: number
+  partners?: boolean
+  accountScope?: string
+  capturedAt?: string
+  dataDir?: string
+  assetName?: string
+  assetType?: 'json' | 'html'
+  filename?: string
+  isHar?: boolean
+  urlMatch?: string
+  buffer: Buffer
 }
 
 export interface OfflineImportResult {
@@ -56,7 +77,9 @@ interface HarArchive {
 
 const ALLOWED_TEXT_MIME_PREFIXES = [
   'application/json',
+  'application/x-ndjson',
   'text/json',
+  'text/sveltekit-data',
   'text/html',
   'application/xhtml+xml',
   'text/plain'
@@ -95,22 +118,19 @@ function readSinglePayloadFromFile(inputPath: string): {
   }
 }
 
-function extractSinglePayloadFromHar(
-  harPath: string,
-  urlMatch: string
+function extractSinglePayloadFromHarBuffer(
+  rawHarBuffer: Buffer,
+  urlMatch: string,
+  mtimeIso: string
 ): {
   rawBuffer: Buffer
   inferredType: 'json' | 'html'
   mtimeIso: string
 } {
-  if (!fs.existsSync(harPath)) {
-    throw new Error(`HAR file not found: ${harPath}`)
-  }
   if (!urlMatch.trim()) {
     throw new Error('HAR import requires --url-match to select a single target response')
   }
-  const stat = fs.statSync(harPath)
-  const parsed = JSON.parse(fs.readFileSync(harPath, 'utf8')) as HarArchive
+  const parsed = JSON.parse(rawHarBuffer.toString('utf8')) as HarArchive
   const entries = parsed.log?.entries ?? []
   const matches = entries.filter((e) => (e.request?.url ?? '').includes(urlMatch))
 
@@ -145,13 +165,32 @@ function extractSinglePayloadFromHar(
   return {
     rawBuffer: Buffer.from(text, 'utf8'),
     inferredType,
-    mtimeIso: stat.mtime.toISOString()
+    mtimeIso
   }
 }
 
-export async function importOfflineCapture(
+function extractSinglePayloadFromHar(
+  harPath: string,
+  urlMatch: string
+): {
+  rawBuffer: Buffer
+  inferredType: 'json' | 'html'
+  mtimeIso: string
+} {
+  if (!fs.existsSync(harPath)) {
+    throw new Error(`HAR file not found: ${harPath}`)
+  }
+  const stat = fs.statSync(harPath)
+  return extractSinglePayloadFromHarBuffer(
+    fs.readFileSync(harPath),
+    urlMatch,
+    stat.mtime.toISOString()
+  )
+}
+
+export async function importOfflineBuffer(
   db: FlightplanDb,
-  options: OfflineImportOptions
+  options: OfflineBufferImportOptions
 ): Promise<OfflineImportResult> {
   const engineId = options.engine.trim().toUpperCase()
   const mod = getEngineModule(engineId)
@@ -160,8 +199,8 @@ export async function importOfflineCapture(
   const departDate = options.departDate.trim()
   const returnDate = options.returnDate ? options.returnDate.trim() : null
   const cabin = options.cabin ?? null
-  const quantity = options.quantity ?? 1
-  const partners = Boolean(options.partners)
+  const quantity = options.quantity ?? DEFAULT_SEARCH_SETTINGS.quantity
+  const partners = options.partners ?? DEFAULT_SEARCH_SETTINGS.partners
   const accountScope = options.accountScope ?? 'imported'
   const dataDir = options.dataDir ?? 'data'
   const assetName = options.assetName ?? 'results'
@@ -176,17 +215,86 @@ export async function importOfflineCapture(
     throw new Error(`Invalid returnDate: ${returnDate}`)
   }
 
-  if (Boolean(options.inputPath) === Boolean(options.harPath)) {
-    throw new Error('Specify exactly one of inputPath or harPath for offline import')
+  let rawBuffer = options.buffer
+  if (rawBuffer.length >= 2 && rawBuffer[0] === 0x1f && rawBuffer[1] === 0x8b) {
+    rawBuffer = zlib.gunzipSync(rawBuffer)
   }
 
-  const extracted = options.inputPath
-    ? readSinglePayloadFromFile(options.inputPath)
-    : extractSinglePayloadFromHar(options.harPath!, options.urlMatch ?? '')
+  const lowerName = (options.filename ?? '').toLowerCase().replace(/\.gz$/, '')
+  const isHar = options.isHar ?? lowerName.endsWith('.har')
+  const nowIso = options.capturedAt ?? new Date().toISOString()
 
-  const assetType = options.assetType ?? extracted.inferredType
-  const capturedAt = options.capturedAt ?? extracted.mtimeIso
-  const contentHash = crypto.createHash('sha256').update(extracted.rawBuffer).digest('hex')
+  let extracted: { rawBuffer: Buffer; inferredType: 'json' | 'html'; mtimeIso: string }
+  if (isHar) {
+    const pattern = options.urlMatch?.trim() || defaultHarUrlMatchForEngine(engineId)
+    extracted = extractSinglePayloadFromHarBuffer(rawBuffer, pattern, nowIso)
+  } else {
+    const trimmed = rawBuffer.toString('utf8').trimStart()
+    const inferredType: 'json' | 'html' =
+      lowerName.endsWith('.html') || lowerName.endsWith('.htm') || trimmed.startsWith('<')
+        ? 'html'
+        : 'json'
+    extracted = { rawBuffer, inferredType, mtimeIso: nowIso }
+  }
+
+  return ingestExtractedOfflinePayload(db, {
+    engineId,
+    mod,
+    fromCity,
+    toCity,
+    departDate,
+    returnDate,
+    cabin,
+    quantity,
+    partners,
+    accountScope,
+    dataDir,
+    assetName,
+    assetType: options.assetType ?? extracted.inferredType,
+    capturedAt: options.capturedAt ?? extracted.mtimeIso,
+    rawBuffer: extracted.rawBuffer
+  })
+}
+
+async function ingestExtractedOfflinePayload(
+  db: FlightplanDb,
+  ctx: {
+    engineId: string
+    mod: ReturnType<typeof getEngineModule>
+    fromCity: string
+    toCity: string
+    departDate: string
+    returnDate: string | null
+    cabin: Cabin | null
+    quantity: number
+    partners: boolean
+    accountScope: string
+    dataDir: string
+    assetName: string
+    assetType: 'json' | 'html'
+    capturedAt: string
+    rawBuffer: Buffer
+  }
+): Promise<OfflineImportResult> {
+  const {
+    engineId,
+    mod,
+    fromCity,
+    toCity,
+    departDate,
+    returnDate,
+    cabin,
+    quantity,
+    partners,
+    accountScope,
+    dataDir,
+    assetName,
+    assetType,
+    capturedAt,
+    rawBuffer
+  } = ctx
+
+  const contentHash = crypto.createHash('sha256').update(rawBuffer).digest('hex')
 
   const scope: RequestScopeKey = {
     engine: engineId,
@@ -228,10 +336,26 @@ export async function importOfflineCapture(
 
   const results = new Results(engineId, query, null)
   if (assetType === 'json') {
-    const parsedJson = JSON.parse(extracted.rawBuffer.toString('utf8'))
+    const rawText = rawBuffer.toString('utf8')
+    let parsedJson: unknown
+    try {
+      parsedJson = JSON.parse(rawText)
+    } catch (parseErr) {
+      const ndjsonLines = rawText
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
+      if (ndjsonLines.length > 1 && ndjsonLines.every((line) => line.startsWith('{'))) {
+        parsedJson = {
+          __ndjsonLines: ndjsonLines.map((line) => JSON.parse(line) as unknown)
+        }
+      } else {
+        throw parseErr
+      }
+    }
     await results.saveJSON(assetName, parsedJson)
   } else {
-    await results.saveHTML(assetName, extracted.rawBuffer.toString('utf8'))
+    await results.saveHTML(assetName, rawBuffer.toString('utf8'))
   }
 
   const requestId = saveResultsRequest(db, results, {
@@ -269,4 +393,61 @@ export async function importOfflineCapture(
     db.markRequestFailed(requestId, msg)
     throw err
   }
+}
+
+export async function importOfflineCapture(
+  db: FlightplanDb,
+  options: OfflineImportOptions
+): Promise<OfflineImportResult> {
+  const engineId = options.engine.trim().toUpperCase()
+  const mod = getEngineModule(engineId)
+  const fromCity = options.fromCity.trim().toUpperCase()
+  const toCity = options.toCity.trim().toUpperCase()
+  const departDate = options.departDate.trim()
+  const returnDate = options.returnDate ? options.returnDate.trim() : null
+  const cabin = options.cabin ?? null
+  const quantity = options.quantity ?? DEFAULT_SEARCH_SETTINGS.quantity
+  const partners = options.partners ?? DEFAULT_SEARCH_SETTINGS.partners
+  const accountScope = options.accountScope ?? 'imported'
+  const dataDir = options.dataDir ?? 'data'
+  const assetName = options.assetName ?? 'results'
+
+  if (!validAirportCode(fromCity) || !validAirportCode(toCity)) {
+    throw new Error(`Invalid airport codes: ${fromCity} -> ${toCity}`)
+  }
+  if (!validDate(departDate)) {
+    throw new Error(`Invalid departDate: ${departDate}`)
+  }
+  if (returnDate !== null && (!validDate(returnDate) || returnDate < departDate)) {
+    throw new Error(`Invalid returnDate: ${returnDate}`)
+  }
+
+  if (Boolean(options.inputPath) === Boolean(options.harPath)) {
+    throw new Error('Specify exactly one of inputPath or harPath for offline import')
+  }
+
+  const extracted = options.inputPath
+    ? readSinglePayloadFromFile(options.inputPath)
+    : extractSinglePayloadFromHar(
+        options.harPath!,
+        options.urlMatch?.trim() || defaultHarUrlMatchForEngine(engineId)
+      )
+
+  return ingestExtractedOfflinePayload(db, {
+    engineId,
+    mod,
+    fromCity,
+    toCity,
+    departDate,
+    returnDate,
+    cabin,
+    quantity,
+    partners,
+    accountScope,
+    dataDir,
+    assetName,
+    assetType: options.assetType ?? extracted.inferredType,
+    capturedAt: options.capturedAt ?? extracted.mtimeIso,
+    rawBuffer: extracted.rawBuffer
+  })
 }

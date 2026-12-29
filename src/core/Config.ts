@@ -26,6 +26,11 @@ export interface EngineConfigOptions {
   tripMinDays?: number
   oneWaySupported?: boolean
   publicInUi?: boolean
+  /**
+   * Empirically live-verified pure virtual IATA metro codes supported by this airline's search transport
+   * (e.g. `{ TYO: ['HND', 'NRT'] }`). Unlisted virtual metro codes auto-expand to individual airports.
+   */
+  supportedMetros?: Record<string, readonly string[]>
 }
 
 export class EngineConfig {
@@ -46,6 +51,7 @@ export class EngineConfig {
   readonly tripMinDays: number
   readonly oneWaySupported: boolean
   readonly publicInUi: boolean
+  readonly supportedMetros: Readonly<Record<string, readonly string[]>>
 
   constructor(options: EngineConfigOptions) {
     if (!/^[A-Z0-9]{2,8}$/i.test(options.id)) {
@@ -75,6 +81,16 @@ export class EngineConfig {
     this.tripMinDays = options.tripMinDays ?? DEFAULT_ENGINE_CONFIG.tripMinDays
     this.oneWaySupported = options.oneWaySupported ?? DEFAULT_ENGINE_CONFIG.oneWaySupported
     this.publicInUi = options.publicInUi ?? true
+
+    const normalizedMetros: Record<string, readonly string[]> = {}
+    if (options.supportedMetros) {
+      for (const [metroCode, members] of Object.entries(options.supportedMetros)) {
+        normalizedMetros[metroCode.trim().toUpperCase()] = Object.freeze(
+          members.map((m) => m.trim().toUpperCase())
+        )
+      }
+    }
+    this.supportedMetros = Object.freeze(normalizedMetros)
   }
 
   toSummary(): EngineConfigSummary {
@@ -83,7 +99,10 @@ export class EngineConfig {
       name: this.name,
       website: this.website,
       accent: this.accent,
-      fares: this.fares.map((f) => ({ ...f }))
+      fares: this.fares.map((f) => ({ ...f })),
+      supportedMetros: Object.fromEntries(
+        Object.entries(this.supportedMetros).map(([k, v]) => [k, [...v]])
+      )
     }
   }
 }

@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <title>British Airways - Step one. Choose the dates and times of your flights.</title>
+</head>
+<body>
+  <article id="article_0">
+    <h3 class="orign-date">Wed 10 Mar 2027</h3>
+    <a class="date-tabs" id="tabOutbound4" aria-selected="true" title="Wed 10 Mar">Wed 10 Mar OFF-PEAK</a>
+    <a class="date-tabs" id="tabOutbound5" aria-selected="false" title="Thu 11 Mar">Thu 11 Mar OFF-PEAK</a>
+  </article>
+
+  <form id="flt_selection_form" method="post" action="https://www.britishairways.com/travel/redeem/execclub/_gf/en_hk">
+    <input type="hidden" id="hdnCbnCde" name="hdnCbnCde" value="MWC" />
+    <table id="flightListOutbound0" class="flight-list">
+      <tbody>
+        <!-- 1. Direct BA0117 LHR -> JFK (OFF-PEAK, 3 cabins: M 1 LEFT, W open, C open + checked) -->
+        <tr data-carrier="BA" class="direct journeyOptions">
+          <td class="flight-details" colspan="6">
+            <div class="direct-flight-details">
+              <div class="travel-time-detail">
+                <div class="flight-detail departure">
+                  <p class="departtime"><strong>08:20</strong></p>
+                  <p class="departdate">10 Mar</p>
+                  <p class="airport-code"><a class="airportCodeLink" href="#preventdefault">LHR<span class="arrow"></span></a></p>
+                </div>
+                <div class="flight-detail arrival">
+                  <p class="arrivaltime"><strong>11:20</strong></p>
+                  <p class="arrivaldate">10 Mar</p>
+                  <p class="airport-code"><a class="airportCodeLink" href="#preventdefault">JFK<span class="arrow"></span></a></p>
+                </div>
+                <div class="flight-detail operator">
+                  <input type="hidden" id="hdnCarrierCodeSB0_0_1" value="BA" />
+                  <input type="hidden" id="hdnOperatingCarrierCodeSB0_0_1" value="BA" />
+                  <span class="off-peak-indicator">OFF-PEAK</span>
+                  <p class="career-and-flight"><a class="flightDetailModal">British Airways - BA0117</a></p>
+                  <p class="cabinName">
+                    <span data-cabin="M">World Traveller</span>
+                    <span data-cabin="W">World Traveller Plus</span>
+                    <span data-cabin="C">Club World</span>
+                  </p>
+                </div>
+              </div>
+              <button class="flight-cabin-detail seats-available" type="button">
+                <div class="message-number-of-seats"><span>1 LEFT</span></div>
+                <span class="travel-class">Economy</span>
+                <input class="cabinSelector" id="journey0RadioButton0CabinCodeM" name="0" type="radio" value="BA0117XWednesday 10 March 2027" />
+              </button>
+              <button class="flight-cabin-detail seats-available" type="button">
+                <span class="travel-class">Premium Economy</span>
+                <input class="cabinSelector" id="journey0RadioButton0CabinCodeW" name="0" type="radio" value="BA0117PWednesday 10 March 2027" />
+              </button>
+              <button class="flight-cabin-detail seats-available" type="button">
+                <span class="travel-class">Business Class</span>
+                <input class="cabinSelector" id="journey0RadioButton0CabinCodeC" name="0" type="radio" checked="checked" value="BA0117UWednesday 10 March 2027" />
+              </button>
+            </div>
+          </td>
+        </tr>
+
+        <!-- 2. Direct Partner AA0101 LHR -> JFK (Peak, 7 LEFT) -->
+        <tr data-carrier="AA" class="direct journeyOptions">
+          <td class="flight-details" colspan="6">
+            <div class="direct-flight-details">
+              <div class="travel-time-detail">
+                <div class="flight-detail departure">
+                  <p class="departtime"><strong>10:15</strong></p>
+                  <p class="departdate">10 Mar</p>
+                  <p class="airport-code"><a class="airportCodeLink" href="#preventdefault">LHR<span class="arrow"></span></a></p>
+                </div>
+                <div class="flight-detail arrival">
+                  <p class="arrivaltime"><strong>13:15</strong></p>
+                  <p class="arrivaldate">10 Mar</p>
+                  <p class="airport-code"><a class="airportCodeLink" href="#preventdefault">JFK<span class="arrow"></span></a></p>
+                </div>
+                <div class="flight-detail operator">
+                  <input type="hidden" id="hdnCarrierCodeSB0_10_1" value="AA" />
+                  <input type="hidden" id="hdnOperatingCarrierCodeSB0_10_1" value="AA" />
+                  <p class="career-and-flight"><a class="flightDetailModal">American Airlines - AA0101</a></p>
+                  <p class="cabinName">
+                    <span data-cabin="M">Economy</span>
+                    <span data-cabin="W">Premium Economy</span>
+                    <span data-cabin="C">Business</span>
+                  </p>
+                </div>
+              </div>
+              <button class="flight-cabin-detail seats-available" type="button">
+                <div class="message-number-of-seats"><span>7 LEFT</span></div>
+                <span class="travel-class">Economy</span>
+                <input class="cabinSelector" id="journey0RadioButton10CabinCodeM" name="0" type="radio" value="AA0101TWednesday 10 March 2027" />
+              </button>
+              <button class="flight-cabin-detail seats-available" type="button">
+                <div class="message-number-of-seats"><span>7 LEFT</span></div>
+                <span class="travel-class">Business Class</span>
+                <input class="cabinSelector" id="journey0RadioButton10CabinCodeC" name="0" type="radio" value="AA0101UWednesday 10 March 2027" />
+              </button>
+            </div>
+          </td>
+        </tr>
+
+        <!-- 3. Connecting BA0302 + AA0043 LHR -> CDG -> JFK (Mixed Cabin on W: Euro Traveller + Premium Economy; C Not Available) -->
+        <tr data-carrier="HostAirlineWithPartner" class="connection journeyOptions">
+          <td class="connecting-flights" colspan="6">
+            <div class="conn-flight-details">
+              <div class="travel-time-detail">
+                <div class="flight-detail departure">
+                  <p class="departtime"><strong>06:55</strong></p>
+                  <p class="departdate">10 Mar</p>
+                  <p class="airport-code"><a class="airportCodeLink" href="#preventdefault">LHR<span class="arrow"></span></a></p>
+                </div>
+                <div class="flight-detail arrival">
+                  <p class="arrivaltime"><strong>09:20</strong></p>
+                  <p class="arrivaldate">10 Mar</p>
+                  <p class="airport-code"><a class="airportCodeLink" href="#preventdefault">CDG<span class="arrow"></span></a></p>
+                </div>
+                <div class="flight-detail operator">
+                  <input type="hidden" id="hdnCarrierCodeSB0_13_1" value="BA" />
+                  <input type="hidden" id="hdnOperatingCarrierCodeSB0_13_1" value="BA" />
+                  <span class="off-peak-indicator">OFF-PEAK</span>
+                  <p class="career-and-flight"><a class="flightDetailModal">British Airways - BA0302</a></p>
+                  <p class="cabinName">
+                    <span data-cabin="M">Euro Traveller</span>
+                    <span data-cabin="W">Euro Traveller</span>
+                    <span data-cabin="C">Club Europe</span>
+                  </p>
+                </div>
+              </div>
+              <div class="travel-time-detail">
+                <div class="flight-detail departure">
+                  <p class="departtime"><strong>11:25</strong></p>
+                  <p class="departdate">10 Mar</p>
+                  <p class="airport-code"><a class="airportCodeLink" href="#preventdefault">CDG<span class="arrow"></span></a></p>
+                </div>
+                <div class="flight-detail arrival">
+                  <p class="arrivaltime"><strong>13:50</strong></p>
+                  <p class="arrivaldate">10 Mar</p>
+                  <p class="airport-code"><a class="airportCodeLink" href="#preventdefault">JFK<span class="arrow"></span></a></p>
+                </div>
+                <div class="flight-detail operator">
+                  <input type="hidden" id="hdnCarrierCodeSB0_13_2" value="AA" />
+                  <input type="hidden" id="hdnOperatingCarrierCodeSB0_13_2" value="AA" />
+                  <p class="career-and-flight"><a class="flightDetailModal">American Airlines - AA0043</a></p>
+                  <p class="cabinName">
+                    <span data-cabin="M">Economy</span>
+                    <span data-cabin="W">Premium Economy</span>
+                    <span data-cabin="C">Business</span>
+                  </p>
+                </div>
+              </div>
+              <button class="flight-cabin-detail seats-available" type="button">
+                <span class="travel-class">Premium Economy</span>
+                <input class="cabinSelector" id="journey0RadioButton13CabinCodeW" name="0" type="radio" value="BA0302XWednesday 10 March 2027AA0043TWednesday 10 March 2027" />
+              </button>
+              <button class="flight-cabin-detail" type="button" aria-disabled="true">
+                <span class="travel-class">Business Class</span>
+                <span class="noAvlbl">Not Available</span>
+              </button>
+            </div>
+          </td>
+        </tr>
+
+        <!-- 4. Connecting Overnight Partner EI0151 + EI0105 LCY -> DUB -> EWR (lagDays=1, Mixed Cabin on C: Economy + Business) -->
+        <tr data-carrier="PartnerOnly" class="connection journeyOptions">
+          <td class="connecting-flights" colspan="6">
+            <div class="conn-flight-details">
+              <div class="travel-time-detail">
+                <div class="flight-detail departure">
+                  <p class="departtime"><strong>20:50</strong></p>
+                  <p class="departdate">10 Mar</p>
+                  <p class="airport-code"><a class="airportCodeLink" href="#preventdefault">LCY<span class="arrow"></span></a></p>
+                </div>
+                <div class="flight-detail arrival">
+                  <p class="arrivaltime"><strong>22:10</strong></p>
+                  <p class="arrivaldate">10 Mar</p>
+                  <p class="airport-code"><a class="airportCodeLink" href="#preventdefault">DUB<span class="arrow"></span></a></p>
+                </div>
+                <div class="flight-detail operator">
+                  <input type="hidden" id="hdnCarrierCodeSB0_18_1" value="EI" />
+                  <input type="hidden" id="hdnOperatingCarrierCodeSB0_18_1" value="EI" />
+                  <span class="off-peak-indicator">OFF-PEAK</span>
+                  <p class="career-and-flight"><a class="flightDetailModal">Aer Lingus - EI0151</a></p>
+                  <p class="cabinName">
+                    <span data-cabin="M">Economy</span>
+                    <span data-cabin="W">NA</span>
+                    <span data-cabin="C">Economy</span>
+                  </p>
+                </div>
+              </div>
+              <div class="travel-time-detail">
+                <div class="flight-detail departure">
+                  <p class="departtime"><strong>23:45</strong></p>
+                  <p class="departdate">10 Mar</p>
+                  <p class="airport-code"><a class="airportCodeLink" href="#preventdefault">DUB<span class="arrow"></span></a></p>
+                </div>
+                <div class="flight-detail arrival">
+                  <p class="arrivaltime"><strong>02:35</strong></p>
+                  <p class="arrivaldate">11 Mar</p>
+                  <p class="airport-code"><a class="airportCodeLink" href="#preventdefault">EWR<span class="arrow"></span></a></p>
+                </div>
+                <div class="flight-detail operator">
+                  <input type="hidden" id="hdnCarrierCodeSB0_18_2" value="EI" />
+                  <input type="hidden" id="hdnOperatingCarrierCodeSB0_18_2" value="EI" />
+                  <span class="off-peak-indicator">OFF-PEAK</span>
+                  <p class="career-and-flight"><a class="flightDetailModal">Aer Lingus - EI0105</a></p>
+                  <p class="cabinName">
+                    <span data-cabin="M">Economy</span>
+                    <span data-cabin="W">NA</span>
+                    <span data-cabin="C">Business</span>
+                  </p>
+                </div>
+              </div>
+              <button class="flight-cabin-detail seats-available" type="button">
+                <div class="message-number-of-seats"><span>4 LEFT</span></div>
+                <span class="travel-class">Business Class</span>
+                <input class="cabinSelector" id="journey0RadioButton18CabinCodeC" name="0" type="radio" value="EI0151XWednesday 10 March 2027EI0105UWednesday 10 March 2027" />
+              </button>
+            </div>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div id="priceDetails" style="display: block;">
+      <div name="totalPriceAvios" data-formtoken="1000000000001">
+        <span class="totalPriceAviosTxt">88000 Avios + 5,827.74 HKD</span>
+      </div>
+    </div>
+  </form>
+</body>
+</html>

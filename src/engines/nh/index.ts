@@ -17,6 +17,9 @@ export const nhConfig = new EngineConfig({
   loginRequired: true,
   roundtripOptimized: false,
   modifiable: ['departDate', 'returnDate'],
+  supportedMetros: {
+    TYO: ['HND', 'NRT']
+  },
   fares: [
     { code: 'FS', cabin: CABINS.first, saver: true, name: 'First' },
     { code: 'CS', cabin: CABINS.business, saver: true, name: 'Business' },

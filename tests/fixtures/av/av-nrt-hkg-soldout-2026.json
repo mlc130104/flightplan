@@ -1,0 +1,15 @@
+{
+  "status": "success",
+  "officeId": "SALTA0130",
+  "bia": "*A",
+  "sevenDayFares": [
+    {
+      "shortName": "WED.",
+      "date": "20",
+      "lowestPrice": "",
+      "soldOut": true,
+      "isToday": false
+    }
+  ],
+  "tripsList": null
+}

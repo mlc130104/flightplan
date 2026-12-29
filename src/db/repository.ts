@@ -5,6 +5,13 @@ import { DatabaseSync } from 'node:sqlite'
 import { parseCashFees } from '../core/Award.js'
 import { computeLongestSegmentCabin } from '../core/parserUtils.js'
 import { addDays } from '../core/utils.js'
+import {
+  expandMetroCode,
+  expandMultiAirportFilterCodes,
+  expandMultiRequestCoverageCodes,
+  expandRequestCoverageCodes,
+  getMetro
+} from '../data/metros.js'
 import { getAllAirlines } from '../data/store.js'
 import type {
   AwardInput,
@@ -20,10 +27,19 @@ import type {
   LegDirection,
   OfferInput,
   OfferRow,
+  OfferStatus,
   RequestInput,
   RequestRow,
   RequestScopeKey,
+  RibbonDayItem,
+  RibbonEnginePrice,
+  RibbonResponse,
   RouteStatRow,
+  ScratchpadItemRow,
+  ScratchpadItemWithSync,
+  ScratchpadRole,
+  ScratchpadSyncState,
+  ScratchpadUpsertInput,
   SearchFilterParams,
   SearchPageResult,
   SearchParams,
@@ -37,6 +53,47 @@ const CABIN_SORT_ORDER: Record<Cabin, number> = {
   business: 1,
   premium: 2,
   economy: 3
+}
+
+function resolveOriginCodes(params: { fromCity: string; fromCities?: readonly string[] }): string[] {
+  const raw =
+    params.fromCities && params.fromCities.length > 0 ? params.fromCities : [params.fromCity]
+  return [...new Set(raw.map((c) => c.trim().toUpperCase()).filter(Boolean))]
+}
+
+function resolveDestCodes(params: { toCity: string; toCities?: readonly string[] }): string[] {
+  const raw = params.toCities && params.toCities.length > 0 ? params.toCities : [params.toCity]
+  return [...new Set(raw.map((c) => c.trim().toUpperCase()).filter(Boolean))]
+}
+
+function normalizeFlightDesignatorDb(flight: string, airline?: string): string {
+  const cleaned = flight.trim().toUpperCase().replace(/[\s-]+/g, '')
+  const match = /^([A-Z0-9]{2})(\d+)$/.exec(cleaned)
+  if (match) {
+    return `${match[1]}${Number.parseInt(match[2], 10)}`
+  }
+  if (airline && /^\d+$/.test(cleaned)) {
+    return `${airline.trim().toUpperCase()}${Number.parseInt(cleaned, 10)}`
+  }
+  return cleaned
+}
+
+function buildPhysicalFlightKeyFromSegments(segments: readonly SegmentRow[]): string {
+  return segments
+    .map(
+      (s) =>
+        `${s.date}:${s.fromCity.toUpperCase()}-${s.toCity.toUpperCase()}:${normalizeFlightDesignatorDb(s.flight, s.airline)}`
+    )
+    .join('|')
+}
+
+function buildScheduleKeyFromSegments(segments: readonly SegmentRow[]): string {
+  return segments
+    .map(
+      (s) =>
+        `${s.date}:${s.fromCity.toUpperCase()}-${s.toCity.toUpperCase()}:${s.departure}-${s.arrival}`
+    )
+    .join('|')
 }
 
 const DEFAULT_STALE_AFTER_HOURS = 24 * 7
@@ -78,6 +135,8 @@ interface AwardQueryRow extends AwardRow {
   reqStatus: RequestRow['status'] | null
   reqAccountScope: string | null
   reqPartners: number | null
+  reqFromCity: string | null
+  reqToCity: string | null
   reqDepartDate: string | null
   reqReturnDate: string | null
   reqCabin: string | null
@@ -150,6 +209,7 @@ export class FlightplanDb {
 
   clearAll(): void {
     this.transaction(() => {
+      this.db.exec('DELETE FROM scratchpad_items;')
       this.db.exec('DELETE FROM offers;')
       this.db.exec('DELETE FROM segments;')
       this.db.exec('DELETE FROM awards;')
@@ -640,18 +700,26 @@ export class FlightplanDb {
     matched: AwardWithSegments[]
     allPreAirlineMatched: AwardWithSegments[]
   } {
-    const from = params.fromCity.toUpperCase()
-    const to = params.toCity.toUpperCase()
+    const origins = resolveOriginCodes(params)
+    const dests = resolveDestCodes(params)
+    const from = origins[0] ?? params.fromCity.toUpperCase()
+    const to = dests[0] ?? params.toCity.toUpperCase()
+    const fromCodes = expandMultiAirportFilterCodes(origins)
+    const toCodes = expandMultiAirportFilterCodes(dests)
+    const fromPlaceholders = fromCodes.map(() => '?').join(',')
+    const toPlaceholders = toCodes.map(() => '?').join(',')
 
     const clauses: string[] = ['(a.requestId IS NULL OR r.isLatestSuccess = 1)']
     const sqlParams: Array<string | number> = []
 
     if (params.direction === 'roundtrip') {
-      clauses.push('((a.fromCity = ? AND a.toCity = ?) OR (a.fromCity = ? AND a.toCity = ?))')
-      sqlParams.push(from, to, to, from)
+      clauses.push(
+        `((a.fromCity IN (${fromPlaceholders}) AND a.toCity IN (${toPlaceholders})) OR (a.fromCity IN (${toPlaceholders}) AND a.toCity IN (${fromPlaceholders})))`
+      )
+      sqlParams.push(...fromCodes, ...toCodes, ...toCodes, ...fromCodes)
     } else {
-      clauses.push('(a.fromCity = ? AND a.toCity = ?)')
-      sqlParams.push(from, to)
+      clauses.push(`(a.fromCity IN (${fromPlaceholders}) AND a.toCity IN (${toPlaceholders}))`)
+      sqlParams.push(...fromCodes, ...toCodes)
     }
 
     if (params.date) {
@@ -683,6 +751,8 @@ export class FlightplanDb {
              r.status AS reqStatus,
              r.accountScope AS reqAccountScope,
              r.partners AS reqPartners,
+             r.fromCity AS reqFromCity,
+             r.toCity AS reqToCity,
              r.departDate AS reqDepartDate,
              r.returnDate AS reqReturnDate,
              r.cabin AS reqCabin,
@@ -730,9 +800,11 @@ export class FlightplanDb {
       if (matchingOffers.length === 0) continue
 
       const segments = segmentsByAward.get(row.id) ?? []
+      const scopeFrom = (row.reqFromCity ?? from).toUpperCase()
+      const scopeTo = (row.reqToCity ?? to).toUpperCase()
       const scopeKey =
         row.requestId !== null
-          ? `${row.engine}|${row.reqAccountScope ?? 'default'}|${row.reqPartners ?? 0}|${from}|${to}|${row.reqDepartDate ?? ''}|${row.reqReturnDate ?? ''}|${row.reqCabin ?? ''}|${row.reqQuantity ?? 1}`
+          ? `${row.engine}|${row.reqAccountScope ?? 'default'}|${row.reqPartners ?? 0}|${scopeFrom}|${scopeTo}|${row.reqDepartDate ?? ''}|${row.reqReturnDate ?? ''}|${row.reqCabin ?? ''}|${row.reqQuantity ?? 1}`
           : ''
       const refreshWarning = scopeKey ? failedWarnings.get(scopeKey) ?? null : null
 
@@ -831,9 +903,13 @@ export class FlightplanDb {
       .sort((a, b) => a.name.localeCompare(b.name))
 
     // Compute per-date coverage
+    const origins = resolveOriginCodes(params)
+    const dests = resolveDestCodes(params)
     const coverage = this.getCoverageForRange({
       fromCity: params.fromCity,
       toCity: params.toCity,
+      fromCities: origins,
+      toCities: dests,
       startDate: params.startDate,
       endDate: params.endDate,
       direction: params.direction,
@@ -841,8 +917,10 @@ export class FlightplanDb {
       staleAfterHours
     })
 
-    const searchFrom = params.fromCity.toUpperCase()
-    const searchTo = params.toCity.toUpperCase()
+    const searchFrom = origins.join(',')
+    const searchTo = dests.join(',')
+    const searchFromSet = new Set(expandMultiAirportFilterCodes(origins))
+    const searchToSet = new Set(expandMultiAirportFilterCodes(dests))
 
     const byDate = new Map<string, AwardWithSegments[]>()
     let totalMatchingOffers = 0
@@ -899,8 +977,8 @@ export class FlightplanDb {
         }
 
         const isInbound =
-          award.fromCity.toUpperCase() === searchTo &&
-          award.toCity.toUpperCase() === searchFrom &&
+          searchToSet.has(award.fromCity.toUpperCase()) &&
+          searchFromSet.has(award.toCity.toUpperCase()) &&
           searchFrom !== searchTo
         if (isInbound) entry.hasInbound = true
         else entry.hasOutbound = true
@@ -983,26 +1061,42 @@ export class FlightplanDb {
   getCoverageForRange(params: {
     fromCity: string
     toCity: string
+    fromCities?: readonly string[]
+    toCities?: readonly string[]
     startDate: string
     endDate: string
     direction: SearchParams['direction']
     engines?: string[]
     staleAfterHours?: number
   }): Record<string, DateCoverageEntry[]> {
-    const from = params.fromCity.toUpperCase()
-    const to = params.toCity.toUpperCase()
+    const origins = resolveOriginCodes(params)
+    const dests = resolveDestCodes(params)
+    const from = origins.join(',')
+    const to = dests.join(',')
+    const reqFromCodes = expandMultiRequestCoverageCodes(origins)
+    const reqToCodes = expandMultiRequestCoverageCodes(dests)
+    const awardFromCodes = expandMultiAirportFilterCodes(origins)
+    const awardToCodes = expandMultiAirportFilterCodes(dests)
+    const reqFromSet = new Set(reqFromCodes)
+    const reqToSet = new Set(reqToCodes)
+    const awardFromSet = new Set(awardFromCodes)
+    const awardToSet = new Set(awardToCodes)
+
+    const reqFromPh = reqFromCodes.map(() => '?').join(',')
+    const reqToPh = reqToCodes.map(() => '?').join(',')
+
     const staleAfterHours = params.staleAfterHours ?? DEFAULT_STALE_AFTER_HOURS
     const staleCutoffIso = new Date(Date.now() - staleAfterHours * 3600 * 1000).toISOString()
 
     const clauses: string[] = [
-      '((fromCity = ? AND toCity = ?) OR (fromCity = ? AND toCity = ?))',
+      `((fromCity IN (${reqFromPh}) AND toCity IN (${reqToPh})) OR (fromCity IN (${reqToPh}) AND toCity IN (${reqFromPh})))`,
       '(departDate BETWEEN ? AND ? OR (returnDate IS NOT NULL AND returnDate BETWEEN ? AND ?))'
     ]
     const sqlParams: Array<string | number> = [
-      from,
-      to,
-      to,
-      from,
+      ...reqFromCodes,
+      ...reqToCodes,
+      ...reqToCodes,
+      ...reqFromCodes,
       params.startDate,
       params.endDate,
       params.startDate,
@@ -1055,15 +1149,19 @@ export class FlightplanDb {
 
     for (const row of reqRows) {
       const eng = row.engine.toUpperCase()
-      if (row.fromCity === from && row.toCity === to) {
+      const rowFrom = row.fromCity.toUpperCase()
+      const rowTo = row.toCity.toUpperCase()
+      if (reqFromSet.has(rowFrom) && reqToSet.has(rowTo)) {
         if (row.source === 'seed' && row.returnDate && row.returnDate > row.departDate) {
           // Seeded range requests represent checks across dates that have awards, plus explicit empty/failed
           const awardDates = this.db
             .prepare(`SELECT DISTINCT date, fromCity, toCity FROM awards WHERE requestId = ?`)
-            .all(row.id) as Array<{ date: string; fromCity: string; toCity: string }>
+            .all(row.id) as Array<{ date: string; fromCity: string; from_city?: string; toCity: string }>
           for (const ad of awardDates) {
             const dir: LegDirection =
-              ad.fromCity.toUpperCase() === to && ad.toCity.toUpperCase() === from && from !== to
+              awardToSet.has(ad.fromCity.toUpperCase()) &&
+              awardFromSet.has(ad.toCity.toUpperCase()) &&
+              from !== to
                 ? 'inbound'
                 : 'outbound'
             recordObs(ad.date, eng, dir, row)
@@ -1074,27 +1172,41 @@ export class FlightplanDb {
             recordObs(row.returnDate, eng, 'inbound', row)
           }
         }
-      } else if (params.direction === 'roundtrip' && row.fromCity === to && row.toCity === from) {
+      } else if (params.direction === 'roundtrip' && reqToSet.has(rowFrom) && reqFromSet.has(rowTo)) {
         recordObs(row.departDate, eng, 'inbound', row)
       }
     }
 
+    const awardFromPh = awardFromCodes.map(() => '?').join(',')
+    const awardToPh = awardToCodes.map(() => '?').join(',')
+
     // Count actual offers on each date per engine/direction
-    const offerCountStmt = this.db.prepare(
+    const outboundOfferCountStmt = this.db.prepare(
       `SELECT COUNT(*) AS count
        FROM offers o
        JOIN awards a ON o.awardId = a.id
        LEFT JOIN requests r ON a.requestId = r.id
        WHERE (a.requestId IS NULL OR r.isLatestSuccess = 1)
          AND a.engine = ? AND a.date = ?
-         AND a.fromCity = ? AND a.toCity = ?`
+         AND a.fromCity IN (${awardFromPh}) AND a.toCity IN (${awardToPh})`
+    )
+    const inboundOfferCountStmt = this.db.prepare(
+      `SELECT COUNT(*) AS count
+       FROM offers o
+       JOIN awards a ON o.awardId = a.id
+       LEFT JOIN requests r ON a.requestId = r.id
+       WHERE (a.requestId IS NULL OR r.isLatestSuccess = 1)
+         AND a.engine = ? AND a.date = ?
+         AND a.fromCity IN (${awardToPh}) AND a.toCity IN (${awardFromPh})`
     )
 
     const out: Record<string, DateCoverageEntry[]> = {}
     for (const entry of map.values()) {
-      const legFrom = entry.direction === 'outbound' ? from : to
-      const legTo = entry.direction === 'outbound' ? to : from
-      const countRow = offerCountStmt.get(entry.engine, entry.date, legFrom, legTo) as {
+      const countRow = (
+        entry.direction === 'outbound'
+          ? outboundOfferCountStmt.get(entry.engine, entry.date, ...awardFromCodes, ...awardToCodes)
+          : inboundOfferCountStmt.get(entry.engine, entry.date, ...awardToCodes, ...awardFromCodes)
+      ) as {
         count: number
       }
       const offerCount = Number(countRow.count)
@@ -1132,6 +1244,536 @@ export class FlightplanDb {
     }
 
     return out
+  }
+
+  getSevenDayRibbon(params: {
+    fromCity: string
+    toCity: string
+    fromCities?: readonly string[]
+    toCities?: readonly string[]
+    selectedDate: string
+    quantity: number
+    cabin?: Cabin | null
+    engines?: string[]
+    showPartner?: boolean
+    showWaitlisted?: boolean
+    maxStops?: number
+    radiusDays?: number
+    staleAfterHours?: number
+  }): RibbonResponse {
+    const origins = resolveOriginCodes(params)
+    const dests = resolveDestCodes(params)
+    const radius = Math.min(7, Math.max(0, params.radiusDays ?? 3))
+    const startDate = addDays(params.selectedDate, -radius)
+    const endDate = addDays(params.selectedDate, radius)
+    const staleAfterHours = params.staleAfterHours ?? DEFAULT_STALE_AFTER_HOURS
+
+    const filterParams: SearchFilterParams = {
+      fromCity: origins[0] ?? params.fromCity,
+      toCity: dests[0] ?? params.toCity,
+      fromCities: origins,
+      toCities: dests,
+      startDate,
+      endDate,
+      direction: 'oneway',
+      quantity: params.quantity,
+      cabins: params.cabin ? [params.cabin] : undefined,
+      engines: params.engines,
+      showPartner: params.showPartner,
+      showWaitlisted: params.showWaitlisted,
+      maxStops: params.maxStops,
+      staleAfterHours
+    }
+
+    const { matched } = this.queryFilteredItineraries(filterParams)
+    const coverage = this.getCoverageForRange({
+      fromCity: origins[0] ?? params.fromCity,
+      toCity: dests[0] ?? params.toCity,
+      fromCities: origins,
+      toCities: dests,
+      startDate,
+      endDate,
+      direction: 'oneway',
+      engines: params.engines,
+      staleAfterHours
+    })
+
+    const awardsByDate = new Map<string, AwardWithSegments[]>()
+    for (const item of matched) {
+      let list = awardsByDate.get(item.date)
+      if (!list) {
+        list = []
+        awardsByDate.set(item.date, list)
+      }
+      list.push(item)
+    }
+
+    const days: RibbonDayItem[] = []
+    for (let offset = -radius; offset <= radius; offset++) {
+      const date = addDays(params.selectedDate, offset)
+      const dayAwards = awardsByDate.get(date) ?? []
+      const dayCoverage = (coverage[date] ?? []).filter((c) => c.direction === 'outbound')
+
+      let lowestMileage: number | null = null
+      let lowestFees: string | null = null
+      let lowestCabin: Cabin | null = null
+      let latestCapturedAt: string | null = null
+      let offerCount = 0
+
+      const byEngine = new Map<
+        string,
+        {
+          minMileage: number | null
+          fees: string | null
+          cabins: Set<Cabin>
+          hasOpen: boolean
+          hasWaitlisted: boolean
+          capturedAt: string | null
+          state: CoverageState
+        }
+      >()
+
+      for (const cov of dayCoverage) {
+        byEngine.set(cov.engine.toUpperCase(), {
+          minMileage: null,
+          fees: null,
+          cabins: new Set<Cabin>(),
+          hasOpen: false,
+          hasWaitlisted: false,
+          capturedAt: cov.capturedAt ?? cov.lastAttemptAt,
+          state: cov.state
+        })
+        const ts = cov.capturedAt ?? cov.lastAttemptAt
+        if (ts && (!latestCapturedAt || ts > latestCapturedAt)) {
+          latestCapturedAt = ts
+        }
+      }
+
+      for (const award of dayAwards) {
+        const eng = award.engine.toUpperCase()
+        let engEntry = byEngine.get(eng)
+        if (!engEntry) {
+          engEntry = {
+            minMileage: null,
+            fees: null,
+            cabins: new Set<Cabin>(),
+            hasOpen: false,
+            hasWaitlisted: false,
+            capturedAt: award.capturedAt,
+            state: 'available'
+          }
+          byEngine.set(eng, engEntry)
+        } else {
+          engEntry.state = engEntry.state === 'stale' ? 'stale' : 'available'
+        }
+
+        if (award.capturedAt) {
+          if (!engEntry.capturedAt || award.capturedAt > engEntry.capturedAt) {
+            engEntry.capturedAt = award.capturedAt
+          }
+          if (!latestCapturedAt || award.capturedAt > latestCapturedAt) {
+            latestCapturedAt = award.capturedAt
+          }
+        }
+
+        for (const offer of award.offers) {
+          offerCount += 1
+          engEntry.cabins.add(offer.cabin)
+          if (offer.status === 'open') engEntry.hasOpen = true
+          if (offer.status === 'waitlisted') engEntry.hasWaitlisted = true
+
+          if (offer.mileage !== null) {
+            if (engEntry.minMileage === null || offer.mileage < engEntry.minMileage) {
+              engEntry.minMileage = offer.mileage
+              engEntry.fees = offer.fees
+            }
+            // Prefer open offers when computing day's headline lowestMileage
+            const isBetterHeadline =
+              lowestMileage === null ||
+              offer.mileage < lowestMileage ||
+              (offer.mileage === lowestMileage &&
+                lowestCabin !== null &&
+                CABIN_SORT_ORDER[offer.cabin] < CABIN_SORT_ORDER[lowestCabin])
+            if (isBetterHeadline) {
+              lowestMileage = offer.mileage
+              lowestFees = offer.fees
+              lowestCabin = offer.cabin
+            }
+          } else if (lowestCabin === null) {
+            lowestCabin = offer.cabin
+          }
+        }
+      }
+
+      let dayState: CoverageState = 'unchecked'
+      if (dayAwards.length > 0) {
+        const allStale =
+          dayCoverage.length > 0 && dayCoverage.every((c) => c.state === 'stale')
+        dayState = allStale ? 'stale' : 'available'
+      } else if (dayCoverage.some((c) => c.state === 'checked-empty')) {
+        dayState = 'checked-empty'
+      } else if (dayCoverage.some((c) => c.state === 'stale')) {
+        dayState = 'stale'
+      } else if (dayCoverage.some((c) => c.state === 'failed')) {
+        dayState = 'failed'
+      }
+
+      const engines: RibbonEnginePrice[] = [...byEngine.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([engine, e]) => ({
+          engine,
+          minMileage: e.minMileage,
+          fees: e.fees,
+          cabins: [...e.cabins].sort((a, b) => CABIN_SORT_ORDER[a] - CABIN_SORT_ORDER[b]),
+          hasOpen: e.hasOpen,
+          hasWaitlisted: e.hasWaitlisted,
+          capturedAt: e.capturedAt,
+          state: e.state
+        }))
+
+      days.push({
+        date,
+        isSelected: date === params.selectedDate,
+        lowestMileage,
+        lowestFees,
+        lowestCabin,
+        awardCount: dayAwards.length,
+        offerCount,
+        state: dayState,
+        latestCapturedAt,
+        engines
+      })
+    }
+
+    return {
+      fromCity: origins[0] ?? params.fromCity.toUpperCase(),
+      toCity: dests[0] ?? params.toCity.toUpperCase(),
+      fromCities: origins,
+      toCities: dests,
+      selectedDate: params.selectedDate,
+      cabin: params.cabin ?? null,
+      quantity: params.quantity,
+      days
+    }
+  }
+
+  /**
+   * Checks whether `(engine, fromCity, toCity, departDate)` already has a successful check
+   * captured within the last `withinMinutes` (default 60).
+   * - Single airport (`HND`) is covered by a recent check for `HND` OR its parent metro `TYO`.
+   * - Virtual metro (`TYO`) is covered by a recent check for `TYO`, OR when every member airport (`HND` & `NRT`) has a recent check.
+   */
+  hasRecentSuccessfulCheck(params: {
+    engine: string
+    fromCity: string
+    toCity: string
+    departDate: string
+    withinMinutes?: number
+    nowMs?: number
+  }): boolean {
+    const withinMinutes = params.withinMinutes ?? 60
+    if (withinMinutes <= 0) return false
+
+    const nowMs = params.nowMs ?? Date.now()
+    const cutoffIso = new Date(nowMs - withinMinutes * 60 * 1000).toISOString()
+    const engine = params.engine.trim().toUpperCase()
+    const fromUpper = params.fromCity.trim().toUpperCase()
+    const toUpper = params.toCity.trim().toUpperCase()
+
+    const fromMetro = getMetro(fromUpper)
+    const toMetro = getMetro(toUpper)
+    const requiredOrigins = fromMetro ? [...fromMetro.airports] : [fromUpper]
+    const requiredDests = toMetro ? [...toMetro.airports] : [toUpper]
+
+    const checkSinglePair = (origAirport: string, destAirport: string): boolean => {
+      const origCovers = expandRequestCoverageCodes(origAirport)
+      const destCovers = expandRequestCoverageCodes(destAirport)
+      const oPh = origCovers.map(() => '?').join(',')
+      const dPh = destCovers.map(() => '?').join(',')
+      const row = this.db
+        .prepare(
+          `SELECT id FROM requests
+           WHERE status = 'success'
+             AND engine = ?
+             AND departDate = ?
+             AND capturedAt >= ?
+             AND fromCity IN (${oPh})
+             AND toCity IN (${dPh})
+           LIMIT 1`
+        )
+        .get(engine, params.departDate, cutoffIso, ...origCovers, ...destCovers) as
+        | { id: number }
+        | undefined
+      return Boolean(row)
+    }
+
+    // Fast check if exact metro/code request itself exists
+    const directRow = this.db
+      .prepare(
+        `SELECT id FROM requests
+         WHERE status = 'success'
+           AND engine = ?
+           AND departDate = ?
+           AND capturedAt >= ?
+           AND fromCity = ?
+           AND toCity = ?
+         LIMIT 1`
+      )
+      .get(engine, params.departDate, cutoffIso, fromUpper, toUpper) as { id: number } | undefined
+    if (directRow) return true
+
+    for (const o of requiredOrigins) {
+      for (const d of requiredDests) {
+        if (!checkSinglePair(o, d)) {
+          return false
+        }
+      }
+    }
+    return true
+  }
+
+  listScratchpadItems(): ScratchpadItemWithSync[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM scratchpad_items
+         ORDER BY flightDate ASC, departure ASC, id ASC`
+      )
+      .all() as unknown as ScratchpadItemRow[]
+
+    if (rows.length === 0) return []
+
+    return rows.map((item) => this.enrichScratchpadItemWithSync(item))
+  }
+
+  private enrichScratchpadItemWithSync(item: ScratchpadItemRow): ScratchpadItemWithSync {
+    const engine = item.engine.toUpperCase()
+    const origCovers = expandRequestCoverageCodes(item.fromCity)
+    const destCovers = expandRequestCoverageCodes(item.toCity)
+    const oPh = origCovers.map(() => '?').join(',')
+    const dPh = destCovers.map(() => '?').join(',')
+
+    const latestReq = this.db
+      .prepare(
+        `SELECT id, capturedAt FROM requests
+         WHERE status = 'success'
+           AND engine = ?
+           AND departDate = ?
+           AND fromCity IN (${oPh})
+           AND toCity IN (${dPh})
+         ORDER BY capturedAt DESC, id DESC
+         LIMIT 1`
+      )
+      .get(engine, item.flightDate, ...origCovers, ...destCovers) as
+      | { id: number; capturedAt: string }
+      | undefined
+
+    const activeAwards = this.db
+      .prepare(
+        `SELECT a.id, COALESCE(a.capturedAt, r.capturedAt) AS effectiveCapturedAt
+         FROM awards a
+         LEFT JOIN requests r ON a.requestId = r.id
+         WHERE (a.requestId IS NULL OR r.isLatestSuccess = 1)
+           AND a.engine = ?
+           AND a.date = ?
+           AND a.fromCity = ?
+           AND a.toCity = ?`
+      )
+      .all(engine, item.flightDate, item.fromCity.toUpperCase(), item.toCity.toUpperCase()) as Array<{
+      id: number
+      effectiveCapturedAt: string | null
+    }>
+
+    let matchedOffer: OfferRow | null = null
+    let matchedCapturedAt: string | null = null
+
+    if (activeAwards.length > 0) {
+      const awardIds = activeAwards.map((a) => a.id)
+      const segsMap = this.loadSegmentsByAwardIds(awardIds)
+      const offersMap = this.loadOffersByAwardIds(awardIds)
+      const targetScheduleKey = `${item.flightDate}:${item.fromCity.toUpperCase()}-${item.toCity.toUpperCase()}:${item.departure}-${item.arrival}`
+
+      for (const aw of activeAwards) {
+        const segs = segsMap.get(aw.id) ?? []
+        const physKey = buildPhysicalFlightKeyFromSegments(segs)
+        const schedKey = buildScheduleKeyFromSegments(segs)
+        if (physKey === item.physicalFlightKey || (segs.length === 1 && schedKey === targetScheduleKey)) {
+          const cabinOffers = (offersMap.get(aw.id) ?? []).filter((o) => o.cabin === item.cabin)
+          if (cabinOffers.length > 0) {
+            const best = [...cabinOffers].sort((a, b) => {
+              if (a.status !== b.status) return a.status === 'open' ? -1 : 1
+              if (a.mileage !== b.mileage) {
+                if (a.mileage === null) return 1
+                if (b.mileage === null) return -1
+                return a.mileage - b.mileage
+              }
+              return a.id - b.id
+            })[0]
+            matchedOffer = best
+            matchedCapturedAt = aw.effectiveCapturedAt
+            break
+          }
+        }
+      }
+    }
+
+    if (matchedOffer) {
+      const changed =
+        matchedOffer.mileage !== item.snapshotMileage ||
+        matchedOffer.seatsKnown !== item.snapshotSeatsKnown ||
+        matchedOffer.status !== item.snapshotStatus
+      const baselineTs = item.pinnedCapturedAt ?? item.createdAt
+      const hasNewerCheck = Boolean(
+        matchedCapturedAt && baselineTs && matchedCapturedAt > baselineTs
+      )
+      const syncState: ScratchpadSyncState = changed
+        ? 'changed'
+        : hasNewerCheck
+          ? 'confirmed'
+          : 'snapshot'
+
+      return {
+        ...item,
+        syncState,
+        latestMileage: matchedOffer.mileage,
+        latestFees: matchedOffer.fees,
+        latestCashAmount: matchedOffer.cashAmount,
+        latestCashCurrency: matchedOffer.cashCurrency,
+        latestSeatsKnown: matchedOffer.seatsKnown,
+        latestSeatsExact: matchedOffer.seatsExact,
+        latestStatus: matchedOffer.status,
+        latestCapturedAt: matchedCapturedAt ?? item.pinnedCapturedAt
+      }
+    }
+
+    const baselineTs = item.pinnedCapturedAt ?? item.createdAt
+    if (latestReq && baselineTs && latestReq.capturedAt > baselineTs) {
+      return {
+        ...item,
+        syncState: 'gone',
+        latestMileage: null,
+        latestFees: null,
+        latestCashAmount: null,
+        latestCashCurrency: null,
+        latestSeatsKnown: 0,
+        latestSeatsExact: 1,
+        latestStatus: null,
+        latestCapturedAt: latestReq.capturedAt
+      }
+    }
+
+    return {
+      ...item,
+      syncState: 'snapshot',
+      latestMileage: item.snapshotMileage,
+      latestFees: item.snapshotFees,
+      latestCashAmount: item.snapshotCashAmount,
+      latestCashCurrency: item.snapshotCashCurrency,
+      latestSeatsKnown: item.snapshotSeatsKnown,
+      latestSeatsExact: item.snapshotSeatsExact,
+      latestStatus: item.snapshotStatus,
+      latestCapturedAt: item.pinnedCapturedAt
+    }
+  }
+
+  upsertScratchpadItem(input: ScratchpadUpsertInput): ScratchpadItemWithSync {
+    const now = new Date().toISOString()
+    const role: ScratchpadRole = input.role === 'backup' ? 'backup' : 'primary'
+    const seatsExact = input.snapshotSeatsExact ? 1 : 0
+    const mixed = input.snapshotMixed ? 1 : 0
+    const status: OfferStatus = input.snapshotStatus === 'waitlisted' ? 'waitlisted' : 'open'
+    const parsedFees = parseCashFees(input.snapshotFees ?? null)
+    const cashAmount =
+      input.snapshotCashAmount !== undefined ? input.snapshotCashAmount : parsedFees.amount
+    const cashCurrency =
+      input.snapshotCashCurrency !== undefined ? input.snapshotCashCurrency : parsedFees.currency
+
+    this.db
+      .prepare(
+        `INSERT INTO scratchpad_items (
+          pinKey, role, engine, cabin, flightDate, fromCity, toCity,
+          departure, arrival, duration, stops, totalLagDays,
+          flightDesignators, carrierLabel, aircraftLabel, physicalFlightKey,
+          snapshotMileage, snapshotFees, snapshotCashAmount, snapshotCashCurrency,
+          snapshotSeatsKnown, snapshotSeatsExact, snapshotStatus,
+          snapshotMixed, snapshotLongestCabin, pinnedCapturedAt,
+          createdAt, updatedAt
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(pinKey) DO UPDATE SET
+          role = excluded.role,
+          snapshotMileage = excluded.snapshotMileage,
+          snapshotFees = excluded.snapshotFees,
+          snapshotCashAmount = excluded.snapshotCashAmount,
+          snapshotCashCurrency = excluded.snapshotCashCurrency,
+          snapshotSeatsKnown = excluded.snapshotSeatsKnown,
+          snapshotSeatsExact = excluded.snapshotSeatsExact,
+          snapshotStatus = excluded.snapshotStatus,
+          snapshotMixed = excluded.snapshotMixed,
+          snapshotLongestCabin = excluded.snapshotLongestCabin,
+          pinnedCapturedAt = excluded.pinnedCapturedAt,
+          updatedAt = excluded.updatedAt`
+      )
+      .run(
+        input.pinKey.trim(),
+        role,
+        input.engine.trim().toUpperCase(),
+        input.cabin,
+        input.flightDate.trim(),
+        input.fromCity.trim().toUpperCase(),
+        input.toCity.trim().toUpperCase(),
+        input.departure.trim(),
+        input.arrival.trim(),
+        input.duration ?? null,
+        input.stops ?? 0,
+        input.totalLagDays ?? 0,
+        input.flightDesignators.trim(),
+        input.carrierLabel.trim(),
+        input.aircraftLabel ?? null,
+        input.physicalFlightKey.trim(),
+        input.snapshotMileage ?? null,
+        input.snapshotFees ?? null,
+        cashAmount ?? null,
+        cashCurrency ?? null,
+        input.snapshotSeatsKnown ?? null,
+        seatsExact,
+        status,
+        mixed,
+        input.snapshotLongestCabin ?? null,
+        input.pinnedCapturedAt ?? null,
+        now,
+        now
+      )
+
+    const row = this.db
+      .prepare('SELECT * FROM scratchpad_items WHERE pinKey = ?')
+      .get(input.pinKey.trim()) as unknown as ScratchpadItemRow
+    return this.enrichScratchpadItemWithSync(row)
+  }
+
+  updateScratchpadItemRole(id: number, role: ScratchpadRole): ScratchpadItemWithSync | null {
+    const now = new Date().toISOString()
+    const res = this.db
+      .prepare('UPDATE scratchpad_items SET role = ?, updatedAt = ? WHERE id = ?')
+      .run(role === 'backup' ? 'backup' : 'primary', now, id)
+    if (Number(res.changes) === 0) return null
+    const row = this.db
+      .prepare('SELECT * FROM scratchpad_items WHERE id = ?')
+      .get(id) as unknown as ScratchpadItemRow | undefined
+    return row ? this.enrichScratchpadItemWithSync(row) : null
+  }
+
+  deleteScratchpadItem(id: number): boolean {
+    const res = this.db.prepare('DELETE FROM scratchpad_items WHERE id = ?').run(id)
+    return Number(res.changes) > 0
+  }
+
+  deleteScratchpadItemByPinKey(pinKey: string): boolean {
+    const res = this.db.prepare('DELETE FROM scratchpad_items WHERE pinKey = ?').run(pinKey.trim())
+    return Number(res.changes) > 0
+  }
+
+  clearScratchpad(): number {
+    const res = this.db.prepare('DELETE FROM scratchpad_items').run()
+    return Number(res.changes)
   }
 
   getStats(): DbStats {

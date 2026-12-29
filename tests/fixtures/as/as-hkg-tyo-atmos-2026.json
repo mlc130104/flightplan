@@ -1,0 +1,210 @@
+{
+  "departureStation": "HKG",
+  "arrivalStation": "HND",
+  "rows": [
+    {
+      "id": 0,
+      "origin": "HKG",
+      "destination": "HND",
+      "duration": 735,
+      "segments": [
+        {
+          "publishingCarrier": {
+            "carrierCode": "PR",
+            "flightNumber": 301,
+            "carrierFullName": "Philippine Airlines"
+          },
+          "displayCarrier": {
+            "carrierCode": "PR",
+            "flightNumber": 301,
+            "carrierFullName": "Philippine Airlines"
+          },
+          "departureStation": "HKG",
+          "arrivalStation": "MNL",
+          "aircraftCode": "321",
+          "aircraft": "Airbus A321 Passenger",
+          "duration": 145,
+          "departureTime": "2027-05-04T11:30:00+08:00",
+          "arrivalTime": "2027-05-04T13:55:00+08:00",
+          "nextDayArrival": false,
+          "nextDayDeparture": false,
+          "stopoverDuration": 305
+        },
+        {
+          "publishingCarrier": {
+            "carrierCode": "PR",
+            "flightNumber": 424,
+            "carrierFullName": "Philippine Airlines"
+          },
+          "displayCarrier": {
+            "carrierCode": "PR",
+            "flightNumber": 424,
+            "carrierFullName": "Philippine Airlines"
+          },
+          "departureStation": "MNL",
+          "arrivalStation": "HND",
+          "aircraftCode": "321",
+          "aircraft": "Airbus A321 Passenger",
+          "duration": 285,
+          "departureTime": "2027-05-04T19:00:00+08:00",
+          "arrivalTime": "2027-05-05T00:45:00+09:00",
+          "nextDayArrival": true,
+          "nextDayDeparture": false,
+          "stopoverDuration": 0
+        }
+      ],
+      "solutions": {
+        "REFUNDABLE_MAIN": {
+          "grandTotal": 80.1,
+          "atmosPoints": 25000,
+          "allPaxTotal": 80.1,
+          "allPaxPoints": 25000,
+          "seatsRemaining": 2,
+          "isDiscounted": false,
+          "mixedCabin": false,
+          "cabins": ["COACH", "COACH"],
+          "bookingCodes": ["F", "F"],
+          "fareSegmentMapping": [
+            { "fareBasisCode": "PRF0O25M", "bookingCode": "F", "cabin": "COACH" },
+            { "fareBasisCode": "PRF0O25M", "bookingCode": "F", "cabin": "COACH" }
+          ],
+          "refundable": true
+        }
+      },
+      "version": "v2.0"
+    },
+    {
+      "id": 1,
+      "origin": "HKG",
+      "destination": "HND",
+      "duration": 250,
+      "segments": [
+        {
+          "publishingCarrier": {
+            "carrierCode": "JL",
+            "flightNumber": 26,
+            "carrierFullName": "Japan Airlines"
+          },
+          "displayCarrier": {
+            "carrierCode": "JL",
+            "flightNumber": 26,
+            "carrierFullName": "Japan Airlines"
+          },
+          "departureStation": "HKG",
+          "arrivalStation": "HND",
+          "aircraftCode": "788",
+          "aircraft": "Boeing 787-8",
+          "duration": 250,
+          "departureTime": "2027-05-04T15:15:00+08:00",
+          "arrivalTime": "2027-05-04T20:25:00+09:00",
+          "nextDayArrival": false,
+          "nextDayDeparture": false,
+          "stopoverDuration": 0
+        }
+      ],
+      "solutions": {
+        "REFUNDABLE_MAIN": {
+          "grandTotal": 46.2,
+          "atmosPoints": 7500,
+          "seatsRemaining": 6,
+          "isDiscounted": true,
+          "mixedCabin": false,
+          "cabins": ["COACH"],
+          "bookingCodes": ["X"],
+          "fareSegmentMapping": [{ "bookingCode": "X", "cabin": "COACH" }],
+          "refundable": true
+        },
+        "REFUNDABLE_PARTNER_BUSINESS": {
+          "grandTotal": 46.2,
+          "atmosPoints": 15000,
+          "seatsRemaining": 2,
+          "isDiscounted": false,
+          "mixedCabin": false,
+          "cabins": ["BUSINESS"],
+          "bookingCodes": ["U"],
+          "fareSegmentMapping": [{ "bookingCode": "U", "cabin": "BUSINESS" }],
+          "refundable": true
+        }
+      },
+      "version": "v2.0"
+    },
+    {
+      "id": 2,
+      "origin": "HKG",
+      "destination": "NRT",
+      "duration": 395,
+      "segments": [
+        {
+          "displayCarrier": { "carrierCode": "JX", "flightNumber": 236 },
+          "departureStation": "HKG",
+          "arrivalStation": "TPE",
+          "aircraftCode": "339",
+          "departureTime": "2027-05-04T10:25:00+08:00",
+          "arrivalTime": "2027-05-04T12:20:00+08:00",
+          "stopoverDuration": 85
+        },
+        {
+          "displayCarrier": { "carrierCode": "JX", "flightNumber": 804 },
+          "departureStation": "TPE",
+          "arrivalStation": "NRT",
+          "aircraftCode": "359",
+          "departureTime": "2027-05-04T13:45:00+08:00",
+          "arrivalTime": "2027-05-04T18:00:00+09:00",
+          "stopoverDuration": 0
+        }
+      ],
+      "solutions": {
+        "REFUNDABLE_PARTNER_BUSINESS": {
+          "grandTotal": 88,
+          "atmosPoints": 15000,
+          "seatsRemaining": 3,
+          "mixedCabin": true,
+          "cabins": ["COACH", "BUSINESS"],
+          "fareSegmentMapping": [
+            { "bookingCode": "X", "cabin": "COACH" },
+            { "bookingCode": "I", "cabin": "BUSINESS" }
+          ]
+        }
+      },
+      "version": "v2.0"
+    },
+    {
+      "id": 3,
+      "origin": "SEA",
+      "destination": "ANC",
+      "duration": 225,
+      "segments": [
+        {
+          "displayCarrier": { "carrierCode": "AS", "flightNumber": 107 },
+          "departureStation": "SEA",
+          "arrivalStation": "ANC",
+          "aircraftCode": "739",
+          "departureTime": "2027-05-04T09:15:00-07:00",
+          "arrivalTime": "2027-05-04T12:00:00-08:00",
+          "stopoverDuration": 0
+        }
+      ],
+      "solutions": {
+        "MAIN_SAVER": {
+          "grandTotal": 5.6,
+          "atmosPoints": 7500,
+          "seatsRemaining": 7,
+          "isDiscounted": true,
+          "mixedCabin": false,
+          "cabins": ["COACH"],
+          "fareSegmentMapping": [{ "bookingCode": "T", "cabin": "COACH" }]
+        },
+        "MAIN_FLEX": {
+          "grandTotal": 5.6,
+          "atmosPoints": 18500,
+          "seatsRemaining": 7,
+          "isDiscounted": false,
+          "mixedCabin": false,
+          "cabins": ["COACH"],
+          "fareSegmentMapping": [{ "bookingCode": "Y", "cabin": "COACH" }]
+        }
+      },
+      "version": "v2.0"
+    }
+  ]
+}

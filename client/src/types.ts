@@ -23,6 +23,7 @@ export interface EngineConfigSummary {
   website: string
   accent: string
   fares: FareDefinition[]
+  supportedMetros?: Record<string, string[]>
 }
 
 export interface AirlineInfo {
@@ -43,11 +44,110 @@ export interface CabinOption {
   label: string
 }
 
+export interface MetroDefinition {
+  code: string
+  name: string
+  city: string
+  country: string
+  timezone: string
+  airports: string[]
+}
+
+export type ExportFormat = 'json' | 'csv'
+
+export type ExportScope = 'all' | 'filtered'
+
+export interface AppDefaultsConfig {
+  search: {
+    oneWay: boolean
+    partners: boolean
+    cabin: Cabin
+    quantity: number
+    freshnessTtlHours: number
+    freshnessTtlMinutes: number
+  }
+  export: {
+    scope: ExportScope
+    format: ExportFormat
+    includeWaitlisted: boolean
+    includeScratchpad: boolean
+    gzip: boolean
+  }
+  harUrlMatchByEngine: Record<string, string>
+}
+
 export interface AppConfig {
   engines: EngineConfigSummary[]
   aircraft: AircraftInfo[]
   airlines: AirlineInfo[]
   cabins: CabinOption[]
+  metros?: MetroDefinition[]
+  defaults?: AppDefaultsConfig
+}
+
+export interface ExportTransferParams {
+  format: ExportFormat
+  engines?: string[]
+  fromCities?: string[]
+  toCities?: string[]
+  startDate?: string
+  endDate?: string
+  cabins?: Cabin[]
+  includeWaitlisted: boolean
+  includeScratchpad: boolean
+  gzip: boolean
+}
+
+export interface ExportTransferDownloadResult {
+  filename: string
+  awards: number
+  offers: number
+  scratchpad: number
+  bytes: number
+}
+
+export interface ImportBundleSummary {
+  schema: 'flightplan-bundle/v1'
+  importedRequests: number
+  skippedRequests: number
+  awardsSaved: number
+  offersSaved: number
+  scratchpadUpserted: number
+}
+
+export interface ImportCaptureSummary {
+  requestId: number
+  skippedDuplicate: boolean
+  awardsSaved: number
+  offersSaved: number
+  capturedAt: string
+  contentHash: string
+}
+
+export interface ImportCapturePayload {
+  engine: string
+  fromCity: string
+  toCity: string
+  departDate: string
+  returnDate?: string | null
+  cabin?: Cabin | null
+  quantity?: number
+  partners?: boolean
+  filename?: string
+  urlMatch?: string
+  contentBase64: string
+}
+
+export interface AirportSearchItem {
+  code: string
+  name: string
+  city: string
+  country: string
+  timezone: string
+  isMetro: boolean
+  isCityPreset?: boolean
+  airports?: string[]
+  presetAirports?: string[]
 }
 
 export interface SegmentRow {
@@ -168,6 +268,8 @@ export interface DbStats {
 export interface SearchFilters {
   fromCity: string
   toCity: string
+  fromCities?: string[]
+  toCities?: string[]
   startDate: string
   endDate: string
   direction: Direction
@@ -260,3 +362,259 @@ export interface CalendarWindow {
   nextWindowStartDate: string | null
   prevWindowStartDate: string | null
 }
+
+export interface RibbonEnginePrice {
+  engine: string
+  minMileage: number | null
+  fees: string | null
+  cabins: Cabin[]
+  hasOpen: boolean
+  hasWaitlisted: boolean
+  capturedAt: string | null
+  state: CoverageState
+}
+
+export interface RibbonDayItem {
+  date: string
+  isSelected: boolean
+  lowestMileage: number | null
+  lowestFees: string | null
+  lowestCabin: Cabin | null
+  awardCount: number
+  offerCount: number
+  state: CoverageState
+  latestCapturedAt: string | null
+  engines: RibbonEnginePrice[]
+}
+
+export interface RibbonResponse {
+  fromCity: string
+  toCity: string
+  fromCities?: string[]
+  toCities?: string[]
+  selectedDate: string
+  cabin: Cabin | null
+  quantity: number
+  days: RibbonDayItem[]
+}
+
+export type AccountState =
+  | 'uninitialized'
+  | 'signed_out'
+  | 'signing_in'
+  | 'ready'
+  | 'busy'
+  | 'attention_needed'
+
+export type AttentionReason = 'captcha' | 'session_expired' | 'blocked' | 'cooldown'
+
+export interface BurstQuotaStatus {
+  limit: number
+  used: number
+  remaining: number
+  windowMs: number
+  resetAt: string | null
+  tabUpsellsUsed?: number
+  tabUpsellsLimit?: number
+}
+
+export interface AccountStatusSummary {
+  engine: string
+  name: string
+  state: AccountState
+  attentionReason: AttentionReason | null
+  attentionMessage: string | null
+  hasProfileOnDisk: boolean
+  browserOpen: boolean
+  lastVerifiedAt: string | null
+  cooldownUntil: string | null
+  quota: BurstQuotaStatus
+  paceHint: string
+}
+
+export type LiveJobMode = 'exact' | 'step_dates' | 'extra_cabin'
+
+export type LiveJobStatus =
+  | 'queued'
+  | 'running'
+  | 'paused_cooldown'
+  | 'completed'
+  | 'partial'
+  | 'failed'
+  | 'cancelled'
+
+export interface LiveJobTaskProgress {
+  engine: string
+  fromCity?: string
+  toCity?: string
+  departDate: string
+  cabin: Cabin
+  status: 'queued' | 'running' | 'done' | 'skipped' | 'paused_cooldown' | 'failed' | 'cancelled'
+  skippedReason?: string | null
+  errorMessage?: string | null
+  requestId?: number | null
+  awardsIngested?: number
+  offersIngested?: number
+  startedAt?: string | null
+  finishedAt?: string | null
+}
+
+export interface LiveSearchJob {
+  id: string
+  mode: LiveJobMode
+  fromCity: string
+  toCity: string
+  fromCities?: string[]
+  toCities?: string[]
+  departDate: string
+  dates: string[]
+  flexDays?: number
+  forceRefresh?: boolean
+  cabin: Cabin
+  quantity: number
+  requestedEngines: string[]
+  status: LiveJobStatus
+  createdAt: string
+  updatedAt: string
+  tasks: LiveJobTaskProgress[]
+}
+
+export interface LiveEnginePlanPreview {
+  engine: string
+  eligible: boolean
+  ineligibleReason: string | null
+  liveOrigins: string[]
+  liveDestinations: string[]
+  compressedMetros: string[]
+  expandedMetros: string[]
+  totalCandidateCells: number
+  skippedFreshCached: number
+  willRunNow: number
+  willPauseForCooldown: number
+  quotaRemaining: number
+  quotaLimit: number
+}
+
+export interface LiveBatchPlanPreview {
+  fromCities: string[]
+  toCities: string[]
+  departDate: string
+  dates: string[]
+  flexDays: number
+  forceRefresh: boolean
+  maxQueriesForSingleEngine: number
+  requiresConfirmation: boolean
+  engines: LiveEnginePlanPreview[]
+}
+
+export type FlexDaysOption = 0 | 1 | 2 | 3 | 7
+
+export type MultiDayListLayout = 'day_sections' | 'flat_best'
+
+export type ScratchpadRole = 'primary' | 'backup'
+
+export type ScratchpadSyncState = 'snapshot' | 'confirmed' | 'changed' | 'gone'
+
+export interface ScratchpadItemWithSync {
+  id: number
+  pinKey: string
+  role: ScratchpadRole
+  engine: string
+  cabin: Cabin
+  flightDate: string
+  fromCity: string
+  toCity: string
+  departure: string
+  arrival: string
+  duration: number | null
+  stops: number
+  totalLagDays: number
+  flightDesignators: string
+  carrierLabel: string
+  aircraftLabel: string | null
+  physicalFlightKey: string
+  snapshotMileage: number | null
+  snapshotFees: string | null
+  snapshotCashAmount: number | null
+  snapshotCashCurrency: string | null
+  snapshotSeatsKnown: number | null
+  snapshotSeatsExact: number
+  snapshotStatus: OfferStatus
+  snapshotMixed: number
+  snapshotLongestCabin: Cabin | null
+  pinnedCapturedAt: string | null
+  createdAt: string
+  updatedAt: string
+  syncState: ScratchpadSyncState
+  latestMileage: number | null
+  latestFees: string | null
+  latestCashAmount: number | null
+  latestCashCurrency: string | null
+  latestSeatsKnown: number | null
+  latestSeatsExact: number
+  latestStatus: OfferStatus | null
+  latestCapturedAt: string | null
+}
+
+export interface ScratchpadUpsertInput {
+  pinKey: string
+  role?: ScratchpadRole
+  engine: string
+  cabin: Cabin
+  flightDate: string
+  fromCity: string
+  toCity: string
+  departure: string
+  arrival: string
+  duration?: number | null
+  stops?: number
+  totalLagDays?: number
+  flightDesignators: string
+  carrierLabel: string
+  aircraftLabel?: string | null
+  physicalFlightKey: string
+  snapshotMileage?: number | null
+  snapshotFees?: string | null
+  snapshotCashAmount?: number | null
+  snapshotCashCurrency?: string | null
+  snapshotSeatsKnown?: number | null
+  snapshotSeatsExact?: boolean | number
+  snapshotStatus?: OfferStatus
+  snapshotMixed?: boolean | number
+  snapshotLongestCabin?: Cabin | null
+  pinnedCapturedAt?: string | null
+}
+
+export type LiveStreamEvent =
+  | { type: 'snapshot'; accounts: AccountStatusSummary[]; activeJobs: LiveSearchJob[] }
+  | { type: 'account.updated'; account: AccountStatusSummary }
+  | {
+      type: 'account.attention'
+      account: AccountStatusSummary
+      title: string
+      message: string
+    }
+  | { type: 'job.updated'; job: LiveSearchJob }
+  | {
+      type: 'job.task_done'
+      job: LiveSearchJob
+      task: LiveJobTaskProgress
+    }
+
+export type OtaViewMode = 'list' | 'calendar'
+
+export type FlightListGroupingMode = 'grouped' | 'separate'
+
+export interface GroupedFlightGroup {
+  groupKey: string
+  representative: AwardWithSegments
+  cabinsPresent: Cabin[]
+  programAwards: AwardWithSegments[]
+}
+
+export type OtaSortOption =
+  | 'recommended'
+  | 'lowest_miles'
+  | 'shortest_duration'
+  | 'earliest_departure'
+  | 'latest_departure'

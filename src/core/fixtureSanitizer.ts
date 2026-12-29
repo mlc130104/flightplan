@@ -40,7 +40,8 @@ const SECRET_RULES: Array<{ rule: string; pattern: RegExp; message: string }> = 
   },
   {
     rule: 'session-token',
-    pattern: /(?:_abck|bm_sz|ak_bmsc|JSESSIONID|PHPSESSID)\s*=/i,
+    pattern:
+      /(?:_abck|bm_sz|ak_bmsc|JSESSIONID|PHPSESSID|_fs_cd_cp_[A-Za-z0-9_-]+|TS01[0-9a-f]{6,}|rfhtkn|idtknhint|sift-sessionID|appSessionNX|_bcnctkn|ba_client_sessionId)\s*=/i,
     message: 'Contains session or anti-bot cookie token'
   },
   {

@@ -1,9 +1,21 @@
 import chalk from 'chalk'
 import { Command } from 'commander'
+import fs from 'node:fs'
 import path from 'node:path'
+import zlib from 'node:zlib'
 
+import {
+  importBundle,
+  isFlightplanBundlePayload,
+  serializeExportTransfer
+} from '../core/bundleTransfer.js'
 import { CABINS } from '../core/consts.js'
-import { Engine } from '../core/Engine.js'
+import {
+  DEFAULT_EXPORT_SETTINGS,
+  DEFAULT_SEARCH_SETTINGS,
+  type ExportFormat
+} from '../core/defaults.js'
+import { Engine, type BrowserChannel } from '../core/Engine.js'
 import { importOfflineCapture } from '../core/offlineImport.js'
 import { Query } from '../core/Query.js'
 import {
@@ -15,7 +27,10 @@ import {
 import { FlightplanDb } from '../db/repository.js'
 import { getEngineModule, hasEngineModule, listEngineModules } from '../engines/index.js'
 import { runOfflineMockSearch } from '../engines/mock/index.js'
+import { AccountSessionManager } from '../server/accounts.js'
 import { createApp } from '../server/app.js'
+import { LiveSearchQueue } from '../server/liveQueue.js'
+import { SystemNotifier } from '../server/notifier.js'
 import type { Cabin } from '../types.js'
 import { planSearchDates } from './dateRules.js'
 
@@ -33,6 +48,7 @@ export function buildCli(): Command {
     .argument('<engine>', 'Airline engine code (e.g., NH, CX)')
     .option('-a, --account <name>', 'Profile account identifier', 'default')
     .option('--profile-dir <dir>', 'Custom Playwright persistent profile directory')
+    .option('--channel <channel>', 'Browser channel (chrome, msedge, chromium)', 'chrome')
     .option('--timeout <sec>', 'Interactive timeout in seconds', (v) => Number(v), 300)
     .action(async (engineId: string, opts) => {
       const id = engineId.toUpperCase()
@@ -48,6 +64,7 @@ export function buildCli(): Command {
         const { profileDir, loggedIn } = await engine.authenticate({
           account: opts.account,
           profileDir: opts.profileDir,
+          channel: opts.channel as BrowserChannel,
           timeoutMs: opts.timeout * 1000
         })
         if (loggedIn) {
@@ -63,20 +80,31 @@ export function buildCli(): Command {
   program
     .command('search')
     .description('Search an airline website for award availability over a date range')
-    .requiredOption('-w, --website <engine>', 'Airline engine code (e.g., NH, CX, MOCK)')
+    .requiredOption('-w, --website <engine>', 'Airline engine code (e.g., NH, CX, AS, AV, BA, MOCK)')
     .requiredOption('-f, --from <iata>', 'Origin 3-letter IATA code')
     .requiredOption('-t, --to <iata>', 'Destination 3-letter IATA code')
     .requiredOption('-s, --start <date>', 'Start date (YYYY-MM-DD)')
     .option('-e, --end <date>', 'End date (YYYY-MM-DD, defaults to start date)')
-    .option('-c, --cabin <cabin>', 'Cabin (first, business, premium, economy)', 'business')
-    .option('-q, --quantity <n>', 'Number of seats', (v) => Number(v), 1)
-    .option('-o, --oneway', 'One-way search only', false)
+    .option(
+      '-c, --cabin <cabin>',
+      'Cabin (economy, premium, business, first)',
+      DEFAULT_SEARCH_SETTINGS.cabin
+    )
+    .option('-q, --quantity <n>', 'Number of seats', (v) => Number(v), DEFAULT_SEARCH_SETTINGS.quantity)
+    .option('-o, --oneway', 'One-way search (default)', DEFAULT_SEARCH_SETTINGS.oneWay)
+    .option('--roundtrip', 'Round-trip search (requires --return-date or --trip-days)', false)
     .option('--return-date <date>', 'Fixed return date (YYYY-MM-DD) for roundtrip search')
     .option('--trip-days <days>', 'Roundtrip length in local calendar days', (v) => Number(v))
     .option('--include-reverse-boundary', 'Include legacy reverse boundary check', false)
-    .option('-p, --partners', 'Include partner awards', false)
+    .option('-p, --partners', 'Include partner awards (default)', DEFAULT_SEARCH_SETTINGS.partners)
+    .option('--no-partners', 'Exclude partner awards')
     .option('-a, --account <name>', 'Profile account identifier', 'default')
-    .option('--ttl-hours <hours>', 'Freshness TTL in hours before re-searching', (v) => Number(v), 24)
+    .option(
+      '--ttl-hours <hours>',
+      'Freshness TTL in hours before re-searching',
+      (v) => Number(v),
+      DEFAULT_SEARCH_SETTINGS.freshnessTtlHours
+    )
     .option('--headless', 'Run browser headless', false)
     .option('--no-parse', 'Skip parsing results into awards table')
     .option('--force', 'Re-run queries even if fresh in database', false)
@@ -96,6 +124,8 @@ export function buildCli(): Command {
       const startDate = String(opts.start)
       const endDate = String(opts.end ?? opts.start)
       const cabin = String(opts.cabin).toLowerCase() as Cabin
+      const isRoundtrip = Boolean(opts.roundtrip || opts.returnDate || opts.tripDays !== undefined)
+      const oneway = !isRoundtrip
 
       let plannedPairs
       try {
@@ -106,7 +136,7 @@ export function buildCli(): Command {
           endDate,
           cabin,
           quantity: opts.quantity,
-          oneway: Boolean(opts.oneway),
+          oneway,
           returnDate: opts.returnDate,
           tripDays: opts.tripDays,
           includeReverseBoundary: Boolean(opts.includeReverseBoundary),
@@ -218,20 +248,90 @@ export function buildCli(): Command {
     })
 
   program
+    .command('export')
+    .description('Export cached search results as Portable JSON (flightplan-bundle/v1) or CSV')
+    .option('-o, --out <path>', 'Output file path (prints to stdout when omitted)')
+    .option('--format <format>', 'Export format (json or csv)', DEFAULT_EXPORT_SETTINGS.format)
+    .option('-w, --engine <codes>', 'Comma-separated airline engine codes (e.g., CX,AS)')
+    .option('-f, --from <codes>', 'Comma-separated origin IATA/metro codes (e.g., HKG,TPE)')
+    .option('-t, --to <codes>', 'Comma-separated destination IATA/metro codes (e.g., TYO,LON)')
+    .option('-s, --start <date>', 'Start flight date (YYYY-MM-DD)')
+    .option('-e, --end <date>', 'End flight date (YYYY-MM-DD)')
+    .option('-c, --cabin <cabins>', 'Comma-separated cabins (economy,premium,business,first)')
+    .option('--open-only', 'Exclude waitlisted offers', !DEFAULT_EXPORT_SETTINGS.includeWaitlisted)
+    .option('--no-scratchpad', 'Exclude Scratchpad pinned candidates (JSON only)')
+    .option('--gzip', 'Compress output with gzip (.gz)', DEFAULT_EXPORT_SETTINGS.gzip)
+    .option('--db <path>', 'SQLite database path', 'db/database.sqlite3')
+    .action((opts) => {
+      const format = String(opts.format).toLowerCase() as ExportFormat
+      if (format !== 'json' && format !== 'csv') {
+        console.error(chalk.red(`Unsupported export format: ${opts.format} (expected json or csv)`))
+        process.exitCode = 1
+        return
+      }
+      const parseList = (raw?: string) =>
+        raw
+          ? raw
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : undefined
+
+      const gzip = Boolean(opts.gzip || (typeof opts.out === 'string' && opts.out.toLowerCase().endsWith('.gz')))
+      const db = new FlightplanDb(opts.db)
+      try {
+        const result = serializeExportTransfer(db, {
+          format,
+          engines: parseList(opts.engine),
+          fromCities: parseList(opts.from),
+          toCities: parseList(opts.to),
+          startDate: opts.start,
+          endDate: opts.end,
+          cabins: parseList(opts.cabin)?.map((c) => c.toLowerCase() as Cabin),
+          includeWaitlisted: !opts.openOnly,
+          includeScratchpad: opts.scratchpad !== false,
+          gzip
+        })
+
+        if (opts.out && opts.out !== '-') {
+          const outPath = path.resolve(opts.out)
+          fs.mkdirSync(path.dirname(outPath), { recursive: true })
+          fs.writeFileSync(outPath, result.buffer)
+          console.log(
+            chalk.green(
+              `Exported ${result.stats.awards} flight(s), ${result.stats.offers} offer(s)` +
+                (format === 'json' ? `, ${result.stats.scratchpad} scratchpad pin(s)` : '') +
+                ` to ${outPath}`
+            )
+          )
+        } else {
+          process.stdout.write(result.buffer)
+        }
+      } catch (err) {
+        console.error(chalk.red(err instanceof Error ? err.message : String(err)))
+        process.exitCode = 1
+      } finally {
+        db.close()
+      }
+    })
+
+  program
     .command('import')
-    .description('Import an authorized saved response or single HAR entry offline')
-    .requiredOption('-w, --website <engine>', 'Airline engine code (e.g., NH, CX, MOCK)')
-    .requiredOption('-f, --from <iata>', 'Origin 3-letter IATA code')
-    .requiredOption('-t, --to <iata>', 'Destination 3-letter IATA code')
-    .requiredOption('-s, --start <date>', 'Departure date (YYYY-MM-DD)')
+    .description('Import a Flightplan JSON bundle or an authorized raw airline capture / HAR')
+    .option('--bundle <path>', 'Path to exported Flightplan bundle (.json or .json.gz)')
+    .option('-w, --website <engine>', 'Airline engine code for raw capture (e.g., NH, CX, AS, AV, BA)')
+    .option('-f, --from <iata>', 'Origin 3-letter IATA code for raw capture')
+    .option('-t, --to <iata>', 'Destination 3-letter IATA code for raw capture')
+    .option('-s, --start <date>', 'Departure date (YYYY-MM-DD) for raw capture')
     .option('--return-date <date>', 'Return date (YYYY-MM-DD)')
-    .option('-c, --cabin <cabin>', 'Cabin (first, business, premium, economy)')
-    .option('-q, --quantity <n>', 'Requested passengers', (v) => Number(v), 1)
-    .option('-p, --partners', 'Include partner awards', false)
+    .option('-c, --cabin <cabin>', 'Cabin (economy, premium, business, first)')
+    .option('-q, --quantity <n>', 'Requested passengers', (v) => Number(v), DEFAULT_SEARCH_SETTINGS.quantity)
+    .option('-p, --partners', 'Include partner awards (default)', DEFAULT_SEARCH_SETTINGS.partners)
+    .option('--no-partners', 'Exclude partner awards')
     .option('-a, --account <scope>', 'Account/import scope identifier', 'imported')
-    .option('--file <path>', 'Path to saved JSON/HTML response file')
+    .option('--file <path>', 'Path to Flightplan bundle OR saved JSON/HTML response file')
     .option('--har <path>', 'Path to HAR file (extracts single matching body only)')
-    .option('--url-match <pattern>', 'URL substring to match inside HAR')
+    .option('--url-match <pattern>', 'URL substring to match inside HAR (auto-defaulted per engine)')
     .option('--asset-name <name>', 'Asset name passed to parser', 'results')
     .option('--asset-type <type>', 'Override asset type (json or html)')
     .option('--captured-at <iso>', 'Capture timestamp (ISO-8601)')
@@ -240,6 +340,48 @@ export function buildCli(): Command {
     .action(async (opts) => {
       const db = new FlightplanDb(opts.db)
       try {
+        // Auto-detect Flightplan portable bundle (`--bundle` or `--file` containing `flightplan-bundle/v1`)
+        const candidateBundlePath = opts.bundle ?? (!opts.website && opts.file ? opts.file : null)
+        let treatAsBundle = Boolean(opts.bundle)
+        let bundleBuffer: Buffer | null = null
+
+        if (!treatAsBundle && opts.file && fs.existsSync(opts.file)) {
+          const rawBuf = fs.readFileSync(opts.file)
+          try {
+            const ungz =
+              rawBuf.length >= 2 && rawBuf[0] === 0x1f && rawBuf[1] === 0x8b
+                ? zlib.gunzipSync(rawBuf)
+                : rawBuf
+            const parsed = JSON.parse(ungz.toString('utf8'))
+            if (isFlightplanBundlePayload(parsed)) {
+              treatAsBundle = true
+              bundleBuffer = ungz
+            }
+          } catch {
+            // not a JSON bundle; continue to raw capture import
+          }
+        }
+
+        if (treatAsBundle) {
+          const filePath = candidateBundlePath ?? opts.file
+          if (!filePath || !fs.existsSync(filePath)) {
+            throw new Error(`Bundle file not found: ${filePath ?? '(missing --bundle/--file)'}`)
+          }
+          const summary = importBundle(db, bundleBuffer ?? fs.readFileSync(filePath))
+          console.log(
+            chalk.green(
+              `Imported bundle (${summary.schema}): ${summary.importedRequests} new request(s) (${summary.skippedRequests} skipped), ${summary.awardsSaved} flight(s), ${summary.offersSaved} offer(s), ${summary.scratchpadUpserted} scratchpad pin(s).`
+            )
+          )
+          return
+        }
+
+        if (!opts.website || !opts.from || !opts.to || !opts.start) {
+          throw new Error(
+            'Raw airline capture import requires --website, --from, --to, and --start (or pass a flightplan-bundle/v1 file via --bundle / --file).'
+          )
+        }
+
         const result = await importOfflineCapture(db, {
           engine: opts.website,
           fromCity: opts.from,
@@ -392,7 +534,9 @@ export function buildCli(): Command {
     .option('--static-dir <dir>', 'Optional built client static directory (e.g., client/dist)')
     .action((opts) => {
       const db = new FlightplanDb(opts.db)
-      const app = createApp(db, { staticDir: opts.staticDir })
+      const accounts = new AccountSessionManager({ notifier: new SystemNotifier() })
+      const liveQueue = new LiveSearchQueue(db, accounts)
+      const app = createApp(db, { staticDir: opts.staticDir, accounts, liveQueue })
       const server = app.listen(opts.port, opts.host, () => {
         console.log(
           chalk.green(
@@ -400,19 +544,28 @@ export function buildCli(): Command {
           )
         )
       })
-      server.on('error', (err) => {
+      server.on('error', async (err) => {
         console.error(chalk.red(`Server error: ${err.message}`))
+        await accounts.closeAll()
         db.close()
         process.exit(1)
       })
-      const shutdown = () => {
+      let closing = false
+      const shutdown = async () => {
+        if (closing) return
+        closing = true
+        await accounts.closeAll()
         server.close(() => {
           db.close()
           process.exit(0)
         })
       }
-      process.on('SIGINT', shutdown)
-      process.on('SIGTERM', shutdown)
+      process.on('SIGINT', () => {
+        void shutdown()
+      })
+      process.on('SIGTERM', () => {
+        void shutdown()
+      })
     })
 
   program.addHelpText(

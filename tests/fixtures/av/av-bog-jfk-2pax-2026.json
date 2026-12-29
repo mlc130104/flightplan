@@ -1,0 +1,422 @@
+{
+  "status": "success",
+  "officeId": "SALTA0130",
+  "bia": "*A",
+  "sevenDayFares": [
+    {
+      "shortName": "WED.",
+      "date": "20",
+      "lowestPrice": "14840",
+      "soldOut": false,
+      "isToday": false
+    }
+  ],
+  "tripsList": [
+    {
+      "departingCityCode": "BOG",
+      "arrivalCityCode": "JFK",
+      "departingTime": "07:00",
+      "departingDate": "2027-01-20",
+      "arrivalTime": "12:55",
+      "duration": "05:55",
+      "typeStop": "Non Stop",
+      "numberOfStops": 0,
+      "multipleCabins": false,
+      "multipleFlights": false,
+      "operators": "Operated by Avianca ",
+      "usdTaxValue": "138.19",
+      "totalTaxesUsd": "276.38",
+      "flightsDetail": [
+        {
+          "id": "AV210",
+          "departingCityCode": "BOG",
+          "arrivalCityCode": "JFK",
+          "departingDate": "2027-01-20",
+          "arrivalDate": "2027-01-20",
+          "departingTime": "07:00",
+          "arrivalTime": "12:55",
+          "marketingCompany": "AV",
+          "operatedCompany": "AV",
+          "flightNumber": "210",
+          "typeStop": "Non Stop",
+          "numberOfStops": 0,
+          "operatedBy": "OPERATED BY AVIANCA"
+        }
+      ],
+      "products": [
+        {
+          "id": 32,
+          "title": "S",
+          "cabinName": "Economy on sale",
+          "cabinCode": 1,
+          "totalMiles": "14840",
+          "regularMiles": "16490",
+          "totalMilesAllPaxes": "29680",
+          "soldOut": false,
+          "notApplicable": false,
+          "productType": "B1",
+          "pricingType": "SD",
+          "rdmDiscounts": "42Plan Max",
+          "detailByDiscount": "lifemiles+ world 10 %",
+          "usdTaxValue": "138.19",
+          "totalTaxesUsd": "276.38",
+          "flights": [
+            {
+              "id": "AV210",
+              "miles": 14840,
+              "eqp": "32N",
+              "cabCode": 1,
+              "class": "X",
+              "remainingSeats": 3,
+              "soldOut": false
+            }
+          ]
+        },
+        {
+          "id": 14,
+          "title": "S",
+          "cabinName": "Economy on sale",
+          "cabinCode": 1,
+          "totalMiles": "16490",
+          "regularMiles": "0",
+          "totalMilesAllPaxes": "32980",
+          "soldOut": false,
+          "notApplicable": false,
+          "productType": "B1",
+          "pricingType": "ST",
+          "rdmDiscounts": "",
+          "detailByDiscount": "",
+          "usdTaxValue": "138.19",
+          "totalTaxesUsd": "276.38",
+          "flights": [
+            {
+              "id": "AV210",
+              "miles": 16490,
+              "eqp": "32N",
+              "cabCode": 1,
+              "class": "X",
+              "remainingSeats": 3,
+              "soldOut": false
+            }
+          ]
+        },
+        {
+          "id": 15,
+          "title": "M",
+          "cabinName": "Economy on sale",
+          "cabinCode": 1,
+          "totalMiles": "20180",
+          "regularMiles": "0",
+          "totalMilesAllPaxes": "40360",
+          "soldOut": false,
+          "notApplicable": false,
+          "productType": "B2",
+          "pricingType": "ST",
+          "rdmDiscounts": "",
+          "detailByDiscount": "",
+          "usdTaxValue": "138.19",
+          "totalTaxesUsd": "276.38",
+          "flights": [
+            {
+              "id": "AV210",
+              "miles": 20180,
+              "eqp": "32N",
+              "cabCode": 1,
+              "class": "X",
+              "remainingSeats": 3,
+              "soldOut": false
+            }
+          ]
+        },
+        {
+          "id": 75,
+          "title": "XL",
+          "cabinName": "Business on sale",
+          "cabinCode": 2,
+          "totalMiles": "30150",
+          "regularMiles": "33510",
+          "totalMilesAllPaxes": "60300",
+          "soldOut": false,
+          "notApplicable": false,
+          "productType": "B4",
+          "pricingType": "SD",
+          "rdmDiscounts": "42Plan Max",
+          "detailByDiscount": "lifemiles+ world 10 %",
+          "usdTaxValue": "138.19",
+          "totalTaxesUsd": "276.38",
+          "flights": [
+            {
+              "id": "AV210",
+              "miles": 30150,
+              "eqp": "32N",
+              "cabCode": 2,
+              "class": "F",
+              "remainingSeats": 3,
+              "soldOut": false
+            }
+          ]
+        },
+        {
+          "id": 21,
+          "title": "XL",
+          "cabinName": "Business on sale",
+          "cabinCode": 2,
+          "totalMiles": "33510",
+          "regularMiles": "0",
+          "totalMilesAllPaxes": "67020",
+          "soldOut": false,
+          "notApplicable": false,
+          "productType": "B4",
+          "pricingType": "ST",
+          "rdmDiscounts": "",
+          "detailByDiscount": "",
+          "usdTaxValue": "138.19",
+          "totalTaxesUsd": "276.38",
+          "flights": [
+            {
+              "id": "AV210",
+              "miles": 33510,
+              "eqp": "32N",
+              "cabCode": 2,
+              "class": "F",
+              "remainingSeats": 3,
+              "soldOut": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "departingCityCode": "BOG",
+      "arrivalCityCode": "JFK",
+      "departingTime": "20:30",
+      "departingDate": "2027-01-20",
+      "arrivalTime": "04:30",
+      "duration": "08:00",
+      "typeStop": "One stop",
+      "numberOfStops": 1,
+      "multipleCabins": false,
+      "multipleFlights": true,
+      "operators": "Operated by Avianca ",
+      "usdTaxValue": "147.19",
+      "totalTaxesUsd": "294.38",
+      "flightsDetail": [
+        {
+          "id": "AV9232",
+          "departingCityCode": "BOG",
+          "arrivalCityCode": "MDE",
+          "departingDate": "2027-01-20",
+          "arrivalDate": "2027-01-20",
+          "departingTime": "20:30",
+          "arrivalTime": "21:30",
+          "marketingCompany": "AV",
+          "operatedCompany": "AV",
+          "flightNumber": "9232",
+          "typeStop": "Non Stop",
+          "numberOfStops": 0,
+          "operatedBy": "OPERATED BY AVIANCA"
+        },
+        {
+          "id": "AV42",
+          "departingCityCode": "MDE",
+          "arrivalCityCode": "JFK",
+          "departingDate": "2027-01-20",
+          "arrivalDate": "2027-01-21",
+          "departingTime": "23:00",
+          "arrivalTime": "04:30",
+          "marketingCompany": "AV",
+          "operatedCompany": "AV",
+          "flightNumber": "42",
+          "typeStop": "Non Stop",
+          "numberOfStops": 0,
+          "operatedBy": "OPERATED BY AVIANCA"
+        }
+      ],
+      "products": [
+        {
+          "id": 37,
+          "title": "S",
+          "cabinName": "Economy on sale",
+          "cabinCode": 1,
+          "totalMiles": "36270",
+          "regularMiles": "40310",
+          "totalMilesAllPaxes": "72540",
+          "soldOut": false,
+          "notApplicable": false,
+          "productType": "B1",
+          "pricingType": "DD",
+          "rdmDiscounts": "42Plan Max",
+          "detailByDiscount": "lifemiles+ world 10 %",
+          "usdTaxValue": "147.19",
+          "totalTaxesUsd": "294.38",
+          "flights": [
+            { "id": "AV9232", "miles": 2060, "eqp": "320", "cabCode": 1, "class": "T", "remainingSeats": 5, "soldOut": false },
+            { "id": "AV42", "miles": 34210, "eqp": "320", "cabCode": 1, "class": "T", "remainingSeats": 5, "soldOut": false }
+          ]
+        },
+        {
+          "id": 18,
+          "title": "S",
+          "cabinName": "Economy on sale",
+          "cabinCode": 1,
+          "totalMiles": "40310",
+          "regularMiles": "0",
+          "totalMilesAllPaxes": "80620",
+          "soldOut": false,
+          "notApplicable": false,
+          "productType": "B1",
+          "pricingType": "DY",
+          "rdmDiscounts": "",
+          "detailByDiscount": "",
+          "usdTaxValue": "147.19",
+          "totalTaxesUsd": "294.38",
+          "flights": [
+            { "id": "AV9232", "miles": 2298, "eqp": "320", "cabCode": 1, "class": "T", "remainingSeats": 5, "soldOut": false },
+            { "id": "AV42", "miles": 38012, "eqp": "320", "cabCode": 1, "class": "T", "remainingSeats": 5, "soldOut": false }
+          ]
+        },
+        {
+          "id": 23,
+          "title": "XL",
+          "cabinName": "Business on sale",
+          "cabinCode": 2,
+          "totalMiles": "64000",
+          "regularMiles": "0",
+          "totalMilesAllPaxes": "128000",
+          "soldOut": false,
+          "notApplicable": false,
+          "productType": "B4",
+          "pricingType": "DY",
+          "rdmDiscounts": "",
+          "detailByDiscount": "",
+          "usdTaxValue": "147.19",
+          "totalTaxesUsd": "294.38",
+          "flights": [
+            { "id": "AV9232", "miles": 3648, "eqp": "320", "cabCode": 2, "class": "D", "remainingSeats": 6, "soldOut": false },
+            { "id": "AV42", "miles": 60352, "eqp": "320", "cabCode": 2, "class": "D", "remainingSeats": 4, "soldOut": false }
+          ]
+        }
+      ]
+    },
+    {
+      "departingCityCode": "HKG",
+      "arrivalCityCode": "TPE",
+      "departingTime": "10:10",
+      "departingDate": "2027-01-20",
+      "arrivalTime": "12:00",
+      "duration": "01:50",
+      "typeStop": "Non Stop",
+      "numberOfStops": 0,
+      "multipleCabins": false,
+      "multipleFlights": false,
+      "operators": "Operated by Eva Airways ",
+      "usdTaxValue": "45.30",
+      "totalTaxesUsd": "90.60",
+      "products": [
+        {
+          "id": 66,
+          "cabinName": "Economy on sale",
+          "cabinCode": 1,
+          "totalMiles": "7400",
+          "regularMiles": "8230",
+          "totalMilesAllPaxes": "14800",
+          "soldOut": false,
+          "notApplicable": false,
+          "productType": "B2",
+          "pricingType": "AD",
+          "rdmDiscounts": "42Plan Max-Plus",
+          "detailByDiscount": "lifemiles+ world 10 %",
+          "usdTaxValue": "45.30",
+          "totalTaxesUsd": "90.60",
+          "flights": [
+            { "id": "BR892", "miles": 7400, "eqp": "781", "cabCode": 1, "class": "X", "remainingSeats": 6, "soldOut": false }
+          ]
+        },
+        {
+          "id": 1,
+          "cabinName": "Economy on sale",
+          "cabinCode": 1,
+          "totalMiles": "8230",
+          "regularMiles": "0",
+          "totalMilesAllPaxes": "16460",
+          "soldOut": false,
+          "notApplicable": false,
+          "productType": "B2",
+          "pricingType": "AP",
+          "rdmDiscounts": "",
+          "detailByDiscount": "",
+          "usdTaxValue": "45.30",
+          "totalTaxesUsd": "90.60",
+          "flights": [
+            { "id": "BR892", "miles": 8230, "eqp": "781", "cabCode": 1, "class": "X", "remainingSeats": 6, "soldOut": false }
+          ]
+        }
+      ]
+    },
+    {
+      "departingCityCode": "HKG",
+      "arrivalCityCode": "HND",
+      "departingTime": "11:10",
+      "departingDate": "2027-01-20",
+      "arrivalTime": "19:20",
+      "duration": "07:10",
+      "typeStop": "One stop",
+      "numberOfStops": 1,
+      "multipleCabins": true,
+      "multipleFlights": true,
+      "operators": "Operated by Eva Airways, ANA ",
+      "usdTaxValue": "72.50",
+      "totalTaxesUsd": "145.00",
+      "flightsDetail": [
+        {
+          "id": "BR852",
+          "departingCityCode": "HKG",
+          "arrivalCityCode": "TPE",
+          "departingDate": "2027-01-20",
+          "arrivalDate": "2027-01-20",
+          "departingTime": "11:10",
+          "arrivalTime": "12:55",
+          "marketingCompany": "BR",
+          "operatedCompany": "BR",
+          "flightNumber": "852",
+          "numberOfStops": 0
+        },
+        {
+          "id": "NH854",
+          "departingCityCode": "TPE",
+          "arrivalCityCode": "HND",
+          "departingDate": "2027-01-20",
+          "arrivalDate": "2027-01-20",
+          "departingTime": "15:25",
+          "arrivalTime": "19:20",
+          "marketingCompany": "NH",
+          "operatedCompany": "NH",
+          "flightNumber": "854",
+          "numberOfStops": 0
+        }
+      ],
+      "products": [
+        {
+          "id": 91,
+          "cabinName": "Business on sale",
+          "cabinCode": 2,
+          "totalMiles": "27500",
+          "regularMiles": "0",
+          "totalMilesAllPaxes": "55000",
+          "soldOut": false,
+          "notApplicable": false,
+          "productType": "B4",
+          "pricingType": "AP",
+          "rdmDiscounts": "",
+          "detailByDiscount": "",
+          "usdTaxValue": "72.50",
+          "totalTaxesUsd": "145.00",
+          "flights": [
+            { "id": "BR852", "miles": 7500, "eqp": "321", "cabCode": 1, "class": "X", "remainingSeats": 4, "soldOut": false },
+            { "id": "NH854", "miles": 20000, "eqp": "789", "cabCode": 2, "class": "I", "remainingSeats": 2, "soldOut": false }
+          ]
+        }
+      ]
+    }
+  ]
+}

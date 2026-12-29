@@ -1,3 +1,4 @@
+import type { ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import readline from 'node:readline/promises'
@@ -7,16 +8,26 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import { getEngineModule, type EngineModule } from '../engines/registry.js'
 import type { EngineConfig } from './Config.js'
 import { DEFAULT_ENGINE_OPTIONS } from './consts.js'
+import {
+  findNativeBrowserExecutable,
+  launchNativeChromeForCdp
+} from './nativeBrowser.js'
 import { Query, type QueryParams } from './Query.js'
 import { Results } from './Results.js'
-import { LoginFailedError, Searcher, SearcherError } from './Searcher.js'
+import { BurstLimitError, LoginFailedError, Searcher, SearcherError } from './Searcher.js'
 import { durationRangeMs, randomInt } from './utils.js'
+
+export type BrowserChannel = 'chrome' | 'msedge' | 'chromium'
 
 export interface EngineInitOptions {
   credentials?: [string, string]
   account?: string
   profileDir?: string | null
   headless?: boolean
+  channel?: BrowserChannel
+  cdpUrl?: string
+  useNativeCdp?: boolean
+  nonBlockingCooldown?: boolean
   args?: string[]
   proxy?: { server: string; username?: string; password?: string }
   throttle?: boolean
@@ -29,6 +40,7 @@ export interface EngineInitOptions {
 export interface AuthenticateOptions {
   profileDir?: string
   account?: string
+  channel?: BrowserChannel
   timeoutMs?: number
   waitForUserConfirmation?: boolean
   onPrompt?: (message: string) => Promise<void>
@@ -47,12 +59,15 @@ export class Engine {
   private browser: Browser | null = null
   private context: BrowserContext | null = null
   private _page: Page | null = null
+  private cdpAttached = false
+  private ownedNativeProcess: ChildProcess | null = null
   private closed = false
   private dirty = false
   private lastQuery: Query | null = null
   private lastError: Error | null = null
   private credentials?: [string, string]
   private throttling?: ThrottlingState
+  private nonBlockingCooldown = false
   private timeoutMs = DEFAULT_ENGINE_OPTIONS.timeoutMs
 
   constructor(module: EngineModule) {
@@ -96,6 +111,7 @@ export class Engine {
 
     this.timeoutMs = timeoutMs
     this.credentials = options.credentials
+    this.nonBlockingCooldown = options.nonBlockingCooldown ?? false
     this.throttling = (options.throttle ?? DEFAULT_ENGINE_OPTIONS.throttle)
       ? { lastRequestAt: null, checkpointUntil: null, checkpointRemaining: 0 }
       : undefined
@@ -107,6 +123,9 @@ export class Engine {
 
     await this.launchContext({
       headless,
+      channel: options.channel,
+      cdpUrl: options.cdpUrl,
+      useNativeCdp: options.useNativeCdp,
       width,
       height,
       args: options.args ?? [],
@@ -136,6 +155,7 @@ export class Engine {
 
     await this.launchContext({
       headless: false,
+      channel: options.channel,
       width: 1280,
       height: 920,
       args: [],
@@ -242,6 +262,44 @@ export class Engine {
   }
 
   async close(): Promise<void> {
+    if (this.cdpAttached) {
+      if (this.ownedNativeProcess && this.browser) {
+        // Ask Chrome to exit cleanly via CDP so cookies/localStorage flush to `.profiles/<engine>/default`
+        try {
+          const cdp = await this.browser.newBrowserCDPSession()
+          await cdp.send('Browser.close').catch(() => {})
+        } catch {
+          // fall back to process signal below
+        }
+      }
+      if (this.browser) {
+        await this.browser.close().catch(() => {})
+        this.browser = null
+      }
+      if (this.ownedNativeProcess) {
+        const proc = this.ownedNativeProcess
+        this.ownedNativeProcess = null
+        if (proc.exitCode === null && !proc.killed) {
+          await Promise.race([
+            new Promise<void>((resolve) => proc.once('exit', () => resolve())),
+            delay(2500)
+          ])
+          if (proc.exitCode === null && !proc.killed) {
+            try {
+              proc.kill()
+            } catch {
+              // ignore already exited
+            }
+          }
+        }
+      }
+      this.context = null
+      this.cdpAttached = false
+      this._page = null
+      this.closed = true
+      return
+    }
+
     if (this.context) {
       await this.context.close()
       this.context = null
@@ -256,17 +314,97 @@ export class Engine {
 
   private async launchContext(opts: {
     headless: boolean
+    channel?: BrowserChannel
+    cdpUrl?: string
+    useNativeCdp?: boolean
     width: number
     height: number
     args: string[]
     proxy?: { server: string; username?: string; password?: string }
     profileDir: string | null
   }): Promise<void> {
-    try {
+    const envChannel = process.env.FLIGHTPLAN_BROWSER_CHANNEL?.trim().toLowerCase() as
+      | BrowserChannel
+      | undefined
+    const requestedChannel = opts.channel ?? envChannel
+    const playwrightChannel =
+      requestedChannel && requestedChannel !== 'chromium' ? requestedChannel : undefined
+
+    // 1. Explicit external CDP attach (`FLIGHTPLAN_CDP_URL` or `opts.cdpUrl`)
+    const explicitCdpUrl = (opts.cdpUrl ?? process.env.FLIGHTPLAN_CDP_URL ?? '').trim()
+    if (explicitCdpUrl) {
+      this.browser = await chromium.connectOverCDP(explicitCdpUrl)
+      this.cdpAttached = true
+      this.ownedNativeProcess = null
+      const contexts = this.browser.contexts()
+      this.context = contexts[0] ?? (await this.browser.newContext())
+      const pages = this.context.pages()
+      this._page = pages[0] ?? (await this.context.newPage())
+      this._page.setDefaultNavigationTimeout(this.timeoutMs)
+      this._page.setDefaultTimeout(this.timeoutMs)
+      return
+    }
+
+    // 2. OOB Native Chrome/Edge spawn + loopback `connectOverCDP` for headed persistent profiles.
+    // Launches real native Chrome with clean `--user-data-dir` + `--remote-debugging-port` (avoiding
+    // Playwright's `--no-sandbox` / automation wrapper that triggers Akamai HTTP/2 resets on sign-in).
+    const nativeCdpAllowed =
+      !opts.headless &&
+      Boolean(opts.profileDir) &&
+      requestedChannel !== 'chromium' &&
+      opts.useNativeCdp !== false &&
+      process.env.FLIGHTPLAN_DISABLE_NATIVE_CDP !== '1'
+
+    if (nativeCdpAllowed && opts.profileDir) {
+      const nativeExecutable = findNativeBrowserExecutable(requestedChannel ?? 'chrome')
+      if (nativeExecutable) {
+        try {
+          const launched = await launchNativeChromeForCdp({
+            executablePath: nativeExecutable,
+            profileDir: opts.profileDir,
+            width: opts.width,
+            height: opts.height,
+            args: opts.args,
+            proxyServer: opts.proxy?.server,
+            initialUrl: 'about:blank'
+          })
+          try {
+            this.browser = await chromium.connectOverCDP(launched.cdpEndpoint)
+          } catch (connectErr) {
+            if (launched.childProcess.exitCode === null && !launched.childProcess.killed) {
+              try {
+                launched.childProcess.kill()
+              } catch {
+                // ignore
+              }
+            }
+            throw connectErr
+          }
+          this.cdpAttached = true
+          this.ownedNativeProcess = launched.childProcess
+          const contexts = this.browser.contexts()
+          this.context = contexts[0] ?? (await this.browser.newContext())
+          const pages = this.context.pages()
+          this._page = pages[0] ?? (await this.context.newPage())
+          this._page.setDefaultNavigationTimeout(this.timeoutMs)
+          this._page.setDefaultTimeout(this.timeoutMs)
+          return
+        } catch (nativeErr) {
+          // Graceful fallback to Playwright persistent Chromium if native Chrome failed to boot
+          const reason = nativeErr instanceof Error ? nativeErr.message : String(nativeErr)
+          console.warn(
+            `[${this.id}] Native Chrome CDP launch unavailable (${reason}); falling back to Playwright persistent context.`
+          )
+        }
+      }
+    }
+
+    const launchWithChannel = async (channel?: string) => {
       if (opts.profileDir) {
         fs.mkdirSync(opts.profileDir, { recursive: true })
         this.context = await chromium.launchPersistentContext(opts.profileDir, {
           headless: opts.headless,
+          ...(channel ? { channel } : {}),
           args: opts.args,
           viewport: { width: opts.width, height: opts.height },
           proxy: opts.proxy
@@ -276,6 +414,7 @@ export class Engine {
       } else {
         this.browser = await chromium.launch({
           headless: opts.headless,
+          ...(channel ? { channel } : {}),
           args: opts.args,
           proxy: opts.proxy
         })
@@ -284,9 +423,26 @@ export class Engine {
         })
         this._page = await this.context.newPage()
       }
+    }
+
+    try {
+      try {
+        await launchWithChannel(playwrightChannel)
+      } catch (channelErr) {
+        const channelMsg = channelErr instanceof Error ? channelErr.message : String(channelErr)
+        const missingBrandChannel =
+          playwrightChannel &&
+          (channelMsg.includes('is not found') ||
+            channelMsg.includes('not installed') ||
+            channelMsg.includes("Executable doesn't exist"))
+        if (!missingBrandChannel) {
+          throw channelErr
+        }
+        await launchWithChannel(undefined)
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      if (msg.includes('Executable doesn\'t exist') || msg.includes('playwright install')) {
+      if (msg.includes("Executable doesn't exist") || msg.includes('playwright install')) {
         throw new Error(
           `Playwright Chromium binary not found. Run "npx playwright install chromium" and retry.\nOriginal error: ${msg}`
         )
@@ -294,8 +450,8 @@ export class Engine {
       throw err
     }
 
-    this._page.setDefaultNavigationTimeout(this.timeoutMs)
-    this._page.setDefaultTimeout(this.timeoutMs)
+    this._page!.setDefaultNavigationTimeout(this.timeoutMs)
+    this._page!.setDefaultTimeout(this.timeoutMs)
   }
 
   private async ensureLoggedIn(retries = 2): Promise<boolean> {
@@ -345,6 +501,13 @@ export class Engine {
     if (this.throttling.checkpointUntil !== null && this.throttling.checkpointRemaining <= 0) {
       const restMs = this.throttling.checkpointUntil - Date.now()
       if (restMs > 0) {
+        if (this.nonBlockingCooldown) {
+          throw new BurstLimitError(
+            this.id,
+            this.config.throttling.requestsPerHour,
+            new Date(this.throttling.checkpointUntil).toISOString()
+          )
+        }
         await delay(restMs)
       }
       this.throttling.checkpointUntil = null

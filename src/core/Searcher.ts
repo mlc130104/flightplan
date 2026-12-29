@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Page, Response } from 'playwright'
 
+import type { BurstQuotaStatus } from '../types.js'
 import type { EngineConfig } from './Config.js'
 import type { Engine } from './Engine.js'
 import type { Query } from './Query.js'
@@ -62,6 +63,19 @@ export class InvalidCabinError extends SearcherError {
   }
 }
 
+export class BurstLimitError extends SearcherError {
+  constructor(
+    public readonly engineId: string,
+    public readonly limit: number,
+    public readonly resetAt: string
+  ) {
+    super(
+      `BURST_LIMIT: ${engineId} rolling burst cap (${limit} requests) reached; cooldown until ${resetAt}`
+    )
+    this.name = 'BurstLimitError'
+  }
+}
+
 export const SEARCHER_ERRORS = Object.freeze({
   BlockedAccess: BlockedAccessError,
   BlockedAccount: BlockedAccountError,
@@ -70,7 +84,8 @@ export const SEARCHER_ERRORS = Object.freeze({
   MissingCredentials: MissingCredentialsError,
   InvalidCredentials: InvalidCredentialsError,
   InvalidRoute: InvalidRouteError,
-  InvalidCabin: InvalidCabinError
+  InvalidCabin: InvalidCabinError,
+  BurstLimit: BurstLimitError
 })
 
 export abstract class Searcher {
@@ -128,6 +143,16 @@ export abstract class Searcher {
     _results: Results
   ): Promise<boolean> {
     return false
+  }
+
+  getQuotaStatus(_now = Date.now()): BurstQuotaStatus {
+    return {
+      limit: this.config.throttling.requestsPerHour,
+      used: 0,
+      remaining: this.config.throttling.requestsPerHour,
+      windowMs: 20 * 60 * 1000,
+      resetAt: null
+    }
   }
 
   abstract search(page: Page, query: Query, results: Results): Promise<void>

@@ -1,3 +1,6 @@
+import { asEngineModule } from './as/index.js'
+import { avEngineModule } from './av/index.js'
+import { baEngineModule } from './ba/index.js'
 import { cxEngineModule } from './cx/index.js'
 import { mockEngineModule } from './mock/index.js'
 import { nhEngineModule } from './nh/index.js'
@@ -10,6 +13,9 @@ import {
 
 registerEngine(nhEngineModule)
 registerEngine(cxEngineModule)
+registerEngine(asEngineModule)
+registerEngine(avEngineModule)
+registerEngine(baEngineModule)
 registerEngine(mockEngineModule)
 
 export {

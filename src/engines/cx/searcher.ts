@@ -7,11 +7,12 @@ import type { Results } from '../../core/Results.js'
 import {
   BlockedAccessError,
   BotDetectedError,
+  BurstLimitError,
   LoginFailedError,
   Searcher,
   SearcherError
 } from '../../core/Searcher.js'
-import type { Cabin } from '../../types.js'
+import type { BurstQuotaStatus, Cabin } from '../../types.js'
 
 const CX_CABIN_MAP: Record<Cabin, string> = {
   economy: 'Y',
@@ -37,7 +38,9 @@ const LOGGED_IN_SELECTORS = [
   ':text("View Member Details")'
 ]
 
-const MAX_UPSELL_PER_SESSION = 18
+export const MAX_UPSELL_PER_SESSION = 18
+export const DEFAULT_CX_MAX_BURST_REQUESTS = 20
+export const DEFAULT_CX_BURST_WINDOW_MS = 20 * 60 * 1000
 const MAX_IDLE_MS = 10 * 60 * 1000
 
 function formatCompactDate(isoDate: string): string {
@@ -61,9 +64,48 @@ function sanitizePageBom(raw: unknown): Record<string, unknown> {
 export class CXSearcher extends Searcher {
   private upsellCount = 0
   private lastSuccessAt = 0
+  private requestTimestamps: number[] = []
+  private readonly maxBurstRequests: number
+  private readonly burstWindowMs: number
 
-  constructor(engine: Engine) {
+  constructor(
+    engine: Engine,
+    maxBurstRequests = DEFAULT_CX_MAX_BURST_REQUESTS,
+    burstWindowMs = DEFAULT_CX_BURST_WINDOW_MS
+  ) {
     super(engine)
+    this.maxBurstRequests = maxBurstRequests
+    this.burstWindowMs = burstWindowMs
+  }
+
+  private pruneBurstWindow(now = Date.now()): void {
+    this.requestTimestamps = this.requestTimestamps.filter((ts) => now - ts < this.burstWindowMs)
+  }
+
+  override getQuotaStatus(now = Date.now()): BurstQuotaStatus {
+    this.pruneBurstWindow(now)
+    const used = this.requestTimestamps.length
+    const remaining = Math.max(0, this.maxBurstRequests - used)
+    const resetAt =
+      used > 0 ? new Date(this.requestTimestamps[0] + this.burstWindowMs).toISOString() : null
+    return {
+      limit: this.maxBurstRequests,
+      used,
+      remaining,
+      windowMs: this.burstWindowMs,
+      resetAt,
+      tabUpsellsUsed: this.upsellCount,
+      tabUpsellsLimit: MAX_UPSELL_PER_SESSION
+    }
+  }
+
+  private enforceBurstCap(now = Date.now()): void {
+    this.pruneBurstWindow(now)
+    if (this.requestTimestamps.length >= this.maxBurstRequests) {
+      const resetAt = new Date(this.requestTimestamps[0] + this.burstWindowMs).toISOString()
+      this.engine._triggerCooldown()
+      throw new BurstLimitError('CX', this.maxBurstRequests, resetAt)
+    }
   }
 
   async isLoggedIn(page: Page): Promise<boolean> {
@@ -102,6 +144,7 @@ export class CXSearcher extends Searcher {
   }
 
   async search(page: Page, query: Query, results: Results): Promise<void> {
+    this.enforceBurstCap()
     const currentUrl = page.url()
     if (!currentUrl.includes('cathaypacific.com')) {
       await this.goto(this.config.searchURL)
@@ -153,6 +196,8 @@ export class CXSearcher extends Searcher {
 
     page.on('response', onResponse)
     try {
+      this.enforceBurstCap()
+      this.requestTimestamps.push(Date.now())
       const facadeUrl = this.buildIBEFacadeUrl(query)
       const response = await page.goto(facadeUrl, { waitUntil: this.config.waitUntil })
       this.checkResponse(response)
@@ -208,6 +253,7 @@ export class CXSearcher extends Searcher {
     _lastQuery: Query,
     results: Results
   ): Promise<boolean> {
+    this.enforceBurstCap()
     if (this.upsellCount >= MAX_UPSELL_PER_SESSION) {
       return false
     }
@@ -262,6 +308,7 @@ export class CXSearcher extends Searcher {
 
     page.on('response', onResponse)
     try {
+      this.requestTimestamps.push(Date.now())
       await targetCard.click()
       await this.waitBetween(1200, 2000)
 

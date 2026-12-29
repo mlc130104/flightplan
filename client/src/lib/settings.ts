@@ -34,11 +34,13 @@ export function buildDefaultFilters(todayIso?: string): SearchFilters {
   return {
     fromCity: 'HKG',
     toCity: 'HND',
+    fromCities: ['HKG'],
+    toCities: ['HND'],
     startDate,
     endDate,
     direction: 'roundtrip',
     quantity: 1,
-    cabins: ['first', 'business', 'premium', 'economy'],
+    cabins: ['economy', 'premium', 'business', 'first'],
     selectedEngines: [],
     selectedAirlines: [],
     maxStops: -1,
@@ -95,9 +97,39 @@ export function sanitizePersistedFilters(
         .filter((e) => (validEngineIds ? validEngineIds.has(e) : true))
     : []
 
+  const normalizeCodes = (arr: unknown, fallbackSingle: string): string[] => {
+    const out: string[] = []
+    if (Array.isArray(arr)) {
+      for (const item of arr) {
+        const clean = String(item).trim().toUpperCase()
+        if (/^[A-Z0-9]{3}$/.test(clean) && !out.includes(clean)) {
+          out.push(clean)
+        }
+      }
+    }
+    if (out.length === 0 && /^[A-Z0-9]{3}$/.test(fallbackSingle)) {
+      out.push(fallbackSingle)
+    }
+    return out.slice(0, 4)
+  }
+
+  const primaryFrom =
+    typeof raw.fromCity === 'string' && /^[A-Za-z0-9]{3}$/.test(raw.fromCity.trim())
+      ? raw.fromCity.trim().toUpperCase()
+      : defaults.fromCity
+  const primaryTo =
+    typeof raw.toCity === 'string' && /^[A-Za-z0-9]{3}$/.test(raw.toCity.trim())
+      ? raw.toCity.trim().toUpperCase()
+      : defaults.toCity
+
+  const fromCities = normalizeCodes(raw.fromCities, primaryFrom)
+  const toCities = normalizeCodes(raw.toCities, primaryTo)
+
   return {
-    fromCity: typeof raw.fromCity === 'string' ? raw.fromCity.toUpperCase() : defaults.fromCity,
-    toCity: typeof raw.toCity === 'string' ? raw.toCity.toUpperCase() : defaults.toCity,
+    fromCity: fromCities[0] ?? defaults.fromCity,
+    toCity: toCities[0] ?? defaults.toCity,
+    fromCities,
+    toCities,
     startDate: typeof raw.startDate === 'string' ? raw.startDate : defaults.startDate,
     endDate: typeof raw.endDate === 'string' ? raw.endDate : defaults.endDate,
     direction:
