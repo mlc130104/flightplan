@@ -71,8 +71,11 @@ typings/
 # Yarn Integrity file
 .yarn-integrity
 
-# dotenv environment variables file
+# dotenv environment variables files & raw HAR captures
 .env
+.env.*
+!.env.example
+*.har
 
 # Dockerfiles
 Dockerfile.cli

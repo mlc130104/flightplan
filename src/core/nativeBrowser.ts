@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
+import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -248,5 +249,248 @@ export async function launchNativeChromeForCdp(
       // ignore cleanup error
     }
     throw err
+  }
+}
+
+export const PROFILE_OWNER_FILENAME = '.flightplan-owner.json'
+
+export type ProfileLockSource = 'cli' | 'server' | 'browser'
+
+export interface ProfileLockMetadata {
+  pid: number
+  hostname: string
+  source: 'cli' | 'server'
+  engineId?: string
+  startedAt: string
+}
+
+export interface ProfileLockLease {
+  profileDir: string
+  release: () => void
+}
+
+export interface ProfileLockCheckOptions {
+  platform?: NodeJS.Platform
+  currentHostname?: string
+  currentPid?: number
+  isPidAliveFn?: (pid: number) => boolean
+}
+
+export interface ProfileLockStatus {
+  locked: boolean
+  ownerPid?: number
+  ownerSource?: ProfileLockSource
+  engineId?: string
+}
+
+export class ProfileLockedError extends Error {
+  readonly profileDir: string
+  readonly ownerPid?: number
+  readonly ownerSource: ProfileLockSource
+  readonly engineId?: string
+
+  constructor(params: {
+    profileDir: string
+    ownerPid?: number
+    ownerSource: ProfileLockSource
+    engineId?: string
+  }) {
+    const pidLabel = params.ownerPid ? ` (PID ${params.ownerPid})` : ''
+    const engineLabel = params.engineId ? params.engineId.toUpperCase() : 'the program'
+    const message =
+      params.ownerSource === 'server'
+        ? `Browser profile "${params.profileDir}" is currently locked by a running Flightplan server${pidLabel}. Use the Web UI / live search API on that server, disconnect ${engineLabel} in the server Programs Hub, or pass a separate "-a <account>" / "--profile-dir <dir>".`
+        : `Browser profile "${params.profileDir}" is currently locked by another running ${
+            params.ownerSource === 'cli' ? 'Flightplan CLI session' : 'browser process'
+          }${pidLabel}. Close that session first, or pass a separate "-a <account>" / "--profile-dir <dir>".`
+    super(message)
+    this.name = 'ProfileLockedError'
+    this.profileDir = params.profileDir
+    this.ownerPid = params.ownerPid
+    this.ownerSource = params.ownerSource
+    this.engineId = params.engineId
+  }
+}
+
+const activeProfileLocks = new Map<string, ProfileLockMetadata>()
+
+export function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code
+    return code === 'EPERM'
+  }
+}
+
+function sameHostname(a: string | undefined, b: string): boolean {
+  if (!a) return false
+  const left = a.trim().toLowerCase()
+  const right = b.trim().toLowerCase()
+  if (left === right) return true
+  const leftShort = left.split('.')[0]
+  const rightShort = right.split('.')[0]
+  return Boolean(leftShort && leftShort === rightShort)
+}
+
+export function inspectProfileLock(
+  profileDir: string,
+  options: ProfileLockCheckOptions = {}
+): ProfileLockStatus {
+  const resolvedDir = path.resolve(profileDir)
+  const platform = options.platform ?? process.platform
+  const currentHostname = options.currentHostname ?? os.hostname()
+  const currentPid = options.currentPid ?? process.pid
+  const checkAlive = options.isPidAliveFn ?? isPidAlive
+
+  const inProcess = activeProfileLocks.get(resolvedDir)
+  if (inProcess) {
+    return {
+      locked: true,
+      ownerPid: inProcess.pid,
+      ownerSource: inProcess.source,
+      engineId: inProcess.engineId
+    }
+  }
+
+  if (!fs.existsSync(resolvedDir)) {
+    return { locked: false }
+  }
+
+  // 1. Check Flightplan ownership marker (`.flightplan-owner.json`)
+  const ownerPath = path.join(resolvedDir, PROFILE_OWNER_FILENAME)
+  try {
+    if (fs.existsSync(ownerPath)) {
+      const parsed = JSON.parse(fs.readFileSync(ownerPath, 'utf8')) as Partial<ProfileLockMetadata>
+      if (
+        typeof parsed.pid === 'number' &&
+        sameHostname(parsed.hostname, currentHostname)
+      ) {
+        if (parsed.pid !== currentPid && checkAlive(parsed.pid)) {
+          return {
+            locked: true,
+            ownerPid: parsed.pid,
+            ownerSource: parsed.source === 'server' ? 'server' : 'cli',
+            engineId: parsed.engineId
+          }
+        }
+        if (parsed.pid !== currentPid && !checkAlive(parsed.pid)) {
+          try {
+            fs.unlinkSync(ownerPath)
+          } catch {
+            // ignore stale cleanup race
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore unreadable or corrupt owner file and fall through to OS browser lock checks
+  }
+
+  // 2. Check Chromium's native profile lock (`SingletonLock` symlink on POSIX, `lockfile` on Windows)
+  if (platform !== 'win32') {
+    const singletonPath = path.join(resolvedDir, 'SingletonLock')
+    try {
+      const stat = fs.lstatSync(singletonPath)
+      if (stat.isSymbolicLink()) {
+        const target = fs.readlinkSync(singletonPath)
+        const dashIdx = target.lastIndexOf('-')
+        if (dashIdx > 0) {
+          const lockHost = target.slice(0, dashIdx)
+          const lockPid = Number.parseInt(target.slice(dashIdx + 1), 10)
+          if (
+            sameHostname(lockHost, currentHostname) &&
+            Number.isInteger(lockPid) &&
+            lockPid > 0 &&
+            checkAlive(lockPid)
+          ) {
+            return {
+              locked: true,
+              ownerPid: lockPid,
+              ownerSource: 'browser'
+            }
+          }
+        }
+      }
+    } catch {
+      // ENOENT or unreadable symlink -> not locked
+    }
+  } else {
+    const winLockPath = path.join(resolvedDir, 'lockfile')
+    try {
+      if (fs.existsSync(winLockPath)) {
+        const fd = fs.openSync(winLockPath, 'r+')
+        fs.closeSync(fd)
+      }
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code
+      if (code === 'EBUSY' || code === 'EPERM') {
+        return {
+          locked: true,
+          ownerSource: 'browser'
+        }
+      }
+    }
+  }
+
+  return { locked: false }
+}
+
+export function acquireProfileLock(
+  profileDir: string,
+  options: ProfileLockCheckOptions & {
+    source?: 'cli' | 'server'
+    engineId?: string
+  } = {}
+): ProfileLockLease {
+  const resolvedDir = path.resolve(profileDir)
+  const status = inspectProfileLock(resolvedDir, options)
+  if (status.locked) {
+    throw new ProfileLockedError({
+      profileDir,
+      ownerPid: status.ownerPid,
+      ownerSource: status.ownerSource ?? 'browser',
+      engineId: options.engineId ?? status.engineId
+    })
+  }
+
+  const currentHostname = options.currentHostname ?? os.hostname()
+  const currentPid = options.currentPid ?? process.pid
+  const metadata: ProfileLockMetadata = {
+    pid: currentPid,
+    hostname: currentHostname,
+    source: options.source ?? 'cli',
+    engineId: options.engineId,
+    startedAt: new Date().toISOString()
+  }
+
+  fs.mkdirSync(resolvedDir, { recursive: true })
+  const ownerPath = path.join(resolvedDir, PROFILE_OWNER_FILENAME)
+  fs.writeFileSync(ownerPath, JSON.stringify(metadata, null, 2), 'utf8')
+  activeProfileLocks.set(resolvedDir, metadata)
+
+  let released = false
+  return {
+    profileDir: resolvedDir,
+    release() {
+      if (released) return
+      released = true
+      const active = activeProfileLocks.get(resolvedDir)
+      if (active === metadata) {
+        activeProfileLocks.delete(resolvedDir)
+      }
+      try {
+        if (fs.existsSync(ownerPath)) {
+          const onDisk = JSON.parse(fs.readFileSync(ownerPath, 'utf8')) as Partial<ProfileLockMetadata>
+          if (onDisk.pid === currentPid) {
+            fs.unlinkSync(ownerPath)
+          }
+        }
+      } catch {
+        // ignore cleanup race if directory was already deleted
+      }
+    }
   }
 }

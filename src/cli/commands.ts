@@ -47,9 +47,10 @@ export function buildCli(): Command {
     .description('Launch a persistent browser to authenticate an airline account (handles 2FA/OTP)')
     .argument('<engine>', 'Airline engine code (e.g., NH, CX)')
     .option('-a, --account <name>', 'Profile account identifier', 'default')
-    .option('--profile-dir <dir>', 'Custom Playwright persistent profile directory')
+    .option('--profile-dir <dir>', 'Custom persistent browser profile directory')
     .option('--channel <channel>', 'Browser channel (chrome, msedge, chromium)', 'chrome')
-    .option('--timeout <sec>', 'Interactive timeout in seconds', (v) => Number(v), 300)
+    .option('--cdp-url <url>', 'Attach to an existing Chrome/Edge CDP endpoint')
+    .option('--timeout <sec>', 'Interactive sign-in timeout in seconds', (v) => Number(v), 300)
     .action(async (engineId: string, opts) => {
       const id = engineId.toUpperCase()
       if (!hasEngineModule(id)) {
@@ -65,13 +66,26 @@ export function buildCli(): Command {
           account: opts.account,
           profileDir: opts.profileDir,
           channel: opts.channel as BrowserChannel,
-          timeoutMs: opts.timeout * 1000
+          cdpUrl: opts.cdpUrl,
+          lockOwner: 'cli',
+          timeoutMs: opts.timeout * 1000,
+          onPrompt: (msg) => {
+            console.log(chalk.yellow(msg))
+          }
         })
         if (loggedIn) {
           console.log(chalk.green(`Authenticated ${id} session saved to ${profileDir}`))
         } else {
-          console.log(chalk.yellow(`Session saved to ${profileDir}, but login state could not be confirmed yet.`))
+          console.error(
+            chalk.yellow(
+              `Session saved to ${profileDir}, but login state was not confirmed within ${opts.timeout}s.`
+            )
+          )
+          process.exitCode = 1
         }
+      } catch (err) {
+        console.error(chalk.red(err instanceof Error ? err.message : String(err)))
+        process.exitCode = 1
       } finally {
         await engine.close()
       }
@@ -99,6 +113,16 @@ export function buildCli(): Command {
     .option('-p, --partners', 'Include partner awards (default)', DEFAULT_SEARCH_SETTINGS.partners)
     .option('--no-partners', 'Exclude partner awards')
     .option('-a, --account <name>', 'Profile account identifier', 'default')
+    .option('--profile-dir <dir>', 'Custom persistent browser profile directory')
+    .option('--channel <channel>', 'Browser channel (chrome, msedge, chromium)', 'chrome')
+    .option('--cdp-url <url>', 'Attach to an existing Chrome/Edge CDP endpoint')
+    .option(
+      '--auth-timeout <sec>',
+      'Interactive sign-in timeout in seconds when not logged in',
+      (v) => Number(v),
+      300
+    )
+    .option('--no-interactive-auth', 'Fail immediately if not signed in instead of waiting in browser')
     .option(
       '--ttl-hours <hours>',
       'Freshness TTL in hours before re-searching',
@@ -156,7 +180,21 @@ export function buildCli(): Command {
           engine = Engine.fromId(engineId)
           await engine.initialize({
             account: opts.account,
-            headless: opts.headless
+            profileDir: opts.profileDir,
+            channel: opts.channel as BrowserChannel,
+            cdpUrl: opts.cdpUrl,
+            headless: opts.headless,
+            interactiveAuth: !opts.headless && opts.interactiveAuth !== false,
+            authTimeoutMs: opts.authTimeout * 1000,
+            lockOwner: 'cli',
+            onAuthPrompt: (msg) => {
+              console.log(chalk.yellow(msg))
+            },
+            onAuthSuccess: () => {
+              console.log(
+                chalk.green(`[${engineId}] Sign-in detected — continuing search in warm session...`)
+              )
+            }
           })
         }
 
@@ -239,6 +277,9 @@ export function buildCli(): Command {
             `Done: ${searched} searched, ${skipped} skipped, ${savedAwards} award rows saved.`
           )
         )
+      } catch (err) {
+        console.error(chalk.red(err instanceof Error ? err.message : String(err)))
+        process.exitCode = 1
       } finally {
         if (engine) {
           await engine.close()

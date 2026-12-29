@@ -9,13 +9,18 @@ import { getEngineModule, type EngineModule } from '../engines/registry.js'
 import type { EngineConfig } from './Config.js'
 import { DEFAULT_ENGINE_OPTIONS } from './consts.js'
 import {
+  acquireProfileLock,
   findNativeBrowserExecutable,
-  launchNativeChromeForCdp
+  launchNativeChromeForCdp,
+  ProfileLockedError,
+  type ProfileLockLease
 } from './nativeBrowser.js'
 import { Query, type QueryParams } from './Query.js'
 import { Results } from './Results.js'
 import { BurstLimitError, LoginFailedError, Searcher, SearcherError } from './Searcher.js'
 import { durationRangeMs, randomInt } from './utils.js'
+
+export { ProfileLockedError }
 
 export type BrowserChannel = 'chrome' | 'msedge' | 'chromium'
 
@@ -28,6 +33,12 @@ export interface EngineInitOptions {
   cdpUrl?: string
   useNativeCdp?: boolean
   nonBlockingCooldown?: boolean
+  interactiveAuth?: boolean
+  authTimeoutMs?: number
+  authPollIntervalMs?: number
+  onAuthPrompt?: (message: string) => void | Promise<void>
+  onAuthSuccess?: () => void | Promise<void>
+  lockOwner?: 'cli' | 'server'
   args?: string[]
   proxy?: { server: string; username?: string; password?: string }
   throttle?: boolean
@@ -41,9 +52,13 @@ export interface AuthenticateOptions {
   profileDir?: string
   account?: string
   channel?: BrowserChannel
+  cdpUrl?: string
+  useNativeCdp?: boolean
+  lockOwner?: 'cli' | 'server'
   timeoutMs?: number
+  pollIntervalMs?: number
   waitForUserConfirmation?: boolean
-  onPrompt?: (message: string) => Promise<void>
+  onPrompt?: (message: string) => void | Promise<void>
 }
 
 interface ThrottlingState {
@@ -61,11 +76,18 @@ export class Engine {
   private _page: Page | null = null
   private cdpAttached = false
   private ownedNativeProcess: ChildProcess | null = null
+  private profileLock: ProfileLockLease | null = null
   private closed = false
   private dirty = false
   private lastQuery: Query | null = null
   private lastError: Error | null = null
   private credentials?: [string, string]
+  private headless = DEFAULT_ENGINE_OPTIONS.headless
+  private interactiveAuth = false
+  private authTimeoutMs = 300_000
+  private authPollIntervalMs = 1500
+  private onAuthPrompt?: (message: string) => void | Promise<void>
+  private onAuthSuccess?: () => void | Promise<void>
   private throttling?: ThrottlingState
   private nonBlockingCooldown = false
   private timeoutMs = DEFAULT_ENGINE_OPTIONS.timeoutMs
@@ -110,7 +132,13 @@ export class Engine {
     const timeoutMs = options.timeoutMs ?? DEFAULT_ENGINE_OPTIONS.timeoutMs
 
     this.timeoutMs = timeoutMs
+    this.headless = headless
     this.credentials = options.credentials
+    this.interactiveAuth = options.interactiveAuth ?? false
+    this.authTimeoutMs = options.authTimeoutMs ?? 300_000
+    this.authPollIntervalMs = options.authPollIntervalMs ?? 1500
+    this.onAuthPrompt = options.onAuthPrompt
+    this.onAuthSuccess = options.onAuthSuccess
     this.nonBlockingCooldown = options.nonBlockingCooldown ?? false
     this.throttling = (options.throttle ?? DEFAULT_ENGINE_OPTIONS.throttle)
       ? { lastRequestAt: null, checkpointUntil: null, checkpointRemaining: 0 }
@@ -126,6 +154,7 @@ export class Engine {
       channel: options.channel,
       cdpUrl: options.cdpUrl,
       useNativeCdp: options.useNativeCdp,
+      lockOwner: options.lockOwner ?? 'cli',
       width,
       height,
       args: options.args ?? [],
@@ -133,12 +162,17 @@ export class Engine {
       profileDir
     })
 
-    if (this.config.searchURL && this.config.searchURL !== 'about:blank') {
-      await this.searcher.goto(this.config.searchURL, {
-        referer: 'https://www.google.com/'
-      })
+    try {
+      if (this.config.searchURL && this.config.searchURL !== 'about:blank') {
+        await this.searcher.goto(this.config.searchURL, {
+          referer: 'https://www.google.com/'
+        })
+      }
+      this.dirty = false
+    } catch (err) {
+      await this.close().catch(() => {})
+      throw err
     }
-    this.dirty = false
   }
 
   /**
@@ -152,10 +186,14 @@ export class Engine {
     const profileDir =
       options.profileDir ?? Engine.defaultProfileDir(this.id, options.account ?? 'default')
     const timeoutMs = options.timeoutMs ?? 300_000
+    const pollIntervalMs = options.pollIntervalMs ?? 1500
 
     await this.launchContext({
       headless: false,
       channel: options.channel,
+      cdpUrl: options.cdpUrl,
+      useNativeCdp: options.useNativeCdp,
+      lockOwner: options.lockOwner ?? 'cli',
       width: 1280,
       height: 920,
       args: [],
@@ -176,7 +214,7 @@ export class Engine {
     }
 
     if (!loggedIn) {
-      if (options.waitForUserConfirmation ?? true) {
+      if (options.waitForUserConfirmation === true) {
         if (options.onPrompt) {
           await options.onPrompt(
             `Complete login for ${this.id} in the open browser window, then confirm to save profile at ${profileDir}.`
@@ -185,8 +223,11 @@ export class Engine {
           const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
           try {
             await rl.question(
-              `\n[${this.id}] Complete login / 2FA in the browser window, then press ENTER to save session... `
+              `\n[${this.id}] Complete login / 2FA in the browser window, then press ENTER to save session... `,
+              { signal: AbortSignal.timeout(timeoutMs) }
             )
+          } catch {
+            // timed out or stdin closed
           } finally {
             rl.close()
           }
@@ -194,21 +235,15 @@ export class Engine {
         try {
           loggedIn = await this.searcher.isLoggedIn(page)
         } catch {
-          loggedIn = true
+          loggedIn = false
         }
       } else {
-        const deadline = Date.now() + timeoutMs
-        while (Date.now() < deadline) {
-          try {
-            if (await this.searcher.isLoggedIn(page)) {
-              loggedIn = true
-              break
-            }
-          } catch {
-            // keep polling during user interaction
-          }
-          await delay(1500)
-        }
+        loggedIn = await this.pollUntilLoggedIn(page, {
+          timeoutMs,
+          pollIntervalMs,
+          promptMessage: `[${this.id}] Complete login / 2FA in the open browser window (auto-detecting sign-in, timeout ${Math.ceil(timeoutMs / 1000)}s)...`,
+          onPrompt: options.onPrompt
+        })
       }
     }
 
@@ -262,54 +297,59 @@ export class Engine {
   }
 
   async close(): Promise<void> {
-    if (this.cdpAttached) {
-      if (this.ownedNativeProcess && this.browser) {
-        // Ask Chrome to exit cleanly via CDP so cookies/localStorage flush to `.profiles/<engine>/default`
-        try {
-          const cdp = await this.browser.newBrowserCDPSession()
-          await cdp.send('Browser.close').catch(() => {})
-        } catch {
-          // fall back to process signal below
+    try {
+      if (this.cdpAttached) {
+        if (this.ownedNativeProcess && this.browser) {
+          // Ask Chrome to exit cleanly via CDP so cookies/localStorage flush to `.profiles/<engine>/default`
+          try {
+            const cdp = await this.browser.newBrowserCDPSession()
+            await cdp.send('Browser.close').catch(() => {})
+          } catch {
+            // fall back to process signal below
+          }
         }
-      }
-      if (this.browser) {
-        await this.browser.close().catch(() => {})
-        this.browser = null
-      }
-      if (this.ownedNativeProcess) {
-        const proc = this.ownedNativeProcess
-        this.ownedNativeProcess = null
-        if (proc.exitCode === null && !proc.killed) {
-          await Promise.race([
-            new Promise<void>((resolve) => proc.once('exit', () => resolve())),
-            delay(2500)
-          ])
+        if (this.browser) {
+          await this.browser.close().catch(() => {})
+          this.browser = null
+        }
+        if (this.ownedNativeProcess) {
+          const proc = this.ownedNativeProcess
+          this.ownedNativeProcess = null
           if (proc.exitCode === null && !proc.killed) {
-            try {
-              proc.kill()
-            } catch {
-              // ignore already exited
+            await Promise.race([
+              new Promise<void>((resolve) => proc.once('exit', () => resolve())),
+              delay(2500)
+            ])
+            if (proc.exitCode === null && !proc.killed) {
+              try {
+                proc.kill()
+              } catch {
+                // ignore already exited
+              }
             }
           }
         }
+        this.context = null
+        this.cdpAttached = false
+        this._page = null
+        this.closed = true
+        return
       }
-      this.context = null
-      this.cdpAttached = false
+
+      if (this.context) {
+        await this.context.close()
+        this.context = null
+      }
+      if (this.browser) {
+        await this.browser.close()
+        this.browser = null
+      }
       this._page = null
       this.closed = true
-      return
+    } finally {
+      this.profileLock?.release()
+      this.profileLock = null
     }
-
-    if (this.context) {
-      await this.context.close()
-      this.context = null
-    }
-    if (this.browser) {
-      await this.browser.close()
-      this.browser = null
-    }
-    this._page = null
-    this.closed = true
   }
 
   private async launchContext(opts: {
@@ -317,6 +357,7 @@ export class Engine {
     channel?: BrowserChannel
     cdpUrl?: string
     useNativeCdp?: boolean
+    lockOwner?: 'cli' | 'server'
     width: number
     height: number
     args: string[]
@@ -345,128 +386,205 @@ export class Engine {
       return
     }
 
-    // 2. OOB Native Chrome/Edge spawn + loopback `connectOverCDP` for headed persistent profiles.
-    // Launches real native Chrome with clean `--user-data-dir` + `--remote-debugging-port` (avoiding
-    // Playwright's `--no-sandbox` / automation wrapper that triggers Akamai HTTP/2 resets on sign-in).
-    const nativeCdpAllowed =
-      !opts.headless &&
-      Boolean(opts.profileDir) &&
-      requestedChannel !== 'chromium' &&
-      opts.useNativeCdp !== false &&
-      process.env.FLIGHTPLAN_DISABLE_NATIVE_CDP !== '1'
-
-    if (nativeCdpAllowed && opts.profileDir) {
-      const nativeExecutable = findNativeBrowserExecutable(requestedChannel ?? 'chrome')
-      if (nativeExecutable) {
-        try {
-          const launched = await launchNativeChromeForCdp({
-            executablePath: nativeExecutable,
-            profileDir: opts.profileDir,
-            width: opts.width,
-            height: opts.height,
-            args: opts.args,
-            proxyServer: opts.proxy?.server,
-            initialUrl: 'about:blank'
-          })
-          try {
-            this.browser = await chromium.connectOverCDP(launched.cdpEndpoint)
-          } catch (connectErr) {
-            if (launched.childProcess.exitCode === null && !launched.childProcess.killed) {
-              try {
-                launched.childProcess.kill()
-              } catch {
-                // ignore
-              }
-            }
-            throw connectErr
-          }
-          this.cdpAttached = true
-          this.ownedNativeProcess = launched.childProcess
-          const contexts = this.browser.contexts()
-          this.context = contexts[0] ?? (await this.browser.newContext())
-          const pages = this.context.pages()
-          this._page = pages[0] ?? (await this.context.newPage())
-          this._page.setDefaultNavigationTimeout(this.timeoutMs)
-          this._page.setDefaultTimeout(this.timeoutMs)
-          return
-        } catch (nativeErr) {
-          // Graceful fallback to Playwright persistent Chromium if native Chrome failed to boot
-          const reason = nativeErr instanceof Error ? nativeErr.message : String(nativeErr)
-          console.warn(
-            `[${this.id}] Native Chrome CDP launch unavailable (${reason}); falling back to Playwright persistent context.`
-          )
-        }
-      }
-    }
-
-    const launchWithChannel = async (channel?: string) => {
-      if (opts.profileDir) {
-        fs.mkdirSync(opts.profileDir, { recursive: true })
-        this.context = await chromium.launchPersistentContext(opts.profileDir, {
-          headless: opts.headless,
-          ...(channel ? { channel } : {}),
-          args: opts.args,
-          viewport: { width: opts.width, height: opts.height },
-          proxy: opts.proxy
-        })
-        const pages = this.context.pages()
-        this._page = pages[0] ?? (await this.context.newPage())
-      } else {
-        this.browser = await chromium.launch({
-          headless: opts.headless,
-          ...(channel ? { channel } : {}),
-          args: opts.args,
-          proxy: opts.proxy
-        })
-        this.context = await this.browser.newContext({
-          viewport: { width: opts.width, height: opts.height }
-        })
-        this._page = await this.context.newPage()
-      }
+    if (opts.profileDir) {
+      this.profileLock = acquireProfileLock(opts.profileDir, {
+        source: opts.lockOwner ?? 'cli',
+        engineId: this.id
+      })
     }
 
     try {
-      try {
-        await launchWithChannel(playwrightChannel)
-      } catch (channelErr) {
-        const channelMsg = channelErr instanceof Error ? channelErr.message : String(channelErr)
-        const missingBrandChannel =
-          playwrightChannel &&
-          (channelMsg.includes('is not found') ||
-            channelMsg.includes('not installed') ||
-            channelMsg.includes("Executable doesn't exist"))
-        if (!missingBrandChannel) {
-          throw channelErr
+      // 2. OOB Native Chrome/Edge spawn + loopback `connectOverCDP` for headed persistent profiles.
+      // Launches real native Chrome with clean `--user-data-dir` + `--remote-debugging-port` (avoiding
+      // Playwright's `--no-sandbox` / automation wrapper that triggers Akamai HTTP/2 resets on sign-in).
+      const nativeCdpAllowed =
+        !opts.headless &&
+        Boolean(opts.profileDir) &&
+        requestedChannel !== 'chromium' &&
+        opts.useNativeCdp !== false &&
+        process.env.FLIGHTPLAN_DISABLE_NATIVE_CDP !== '1'
+
+      if (nativeCdpAllowed && opts.profileDir) {
+        const nativeExecutable = findNativeBrowserExecutable(requestedChannel ?? 'chrome')
+        if (nativeExecutable) {
+          try {
+            const launched = await launchNativeChromeForCdp({
+              executablePath: nativeExecutable,
+              profileDir: opts.profileDir,
+              width: opts.width,
+              height: opts.height,
+              args: opts.args,
+              proxyServer: opts.proxy?.server,
+              initialUrl: 'about:blank'
+            })
+            try {
+              this.browser = await chromium.connectOverCDP(launched.cdpEndpoint)
+            } catch (connectErr) {
+              if (launched.childProcess.exitCode === null && !launched.childProcess.killed) {
+                try {
+                  launched.childProcess.kill()
+                } catch {
+                  // ignore
+                }
+              }
+              throw connectErr
+            }
+            this.cdpAttached = true
+            this.ownedNativeProcess = launched.childProcess
+            const contexts = this.browser.contexts()
+            this.context = contexts[0] ?? (await this.browser.newContext())
+            const pages = this.context.pages()
+            this._page = pages[0] ?? (await this.context.newPage())
+            this._page.setDefaultNavigationTimeout(this.timeoutMs)
+            this._page.setDefaultTimeout(this.timeoutMs)
+            return
+          } catch (nativeErr) {
+            if (nativeErr instanceof ProfileLockedError) {
+              throw nativeErr
+            }
+            // Graceful fallback to Playwright persistent Chromium if native Chrome failed to boot
+            const reason = nativeErr instanceof Error ? nativeErr.message : String(nativeErr)
+            console.warn(
+              `[${this.id}] Native Chrome CDP launch unavailable (${reason}); falling back to Playwright persistent context.`
+            )
+          }
         }
-        await launchWithChannel(undefined)
       }
+
+      const launchWithChannel = async (channel?: string) => {
+        if (opts.profileDir) {
+          fs.mkdirSync(opts.profileDir, { recursive: true })
+          this.context = await chromium.launchPersistentContext(opts.profileDir, {
+            headless: opts.headless,
+            ...(channel ? { channel } : {}),
+            args: opts.args,
+            viewport: { width: opts.width, height: opts.height },
+            proxy: opts.proxy
+          })
+          const pages = this.context.pages()
+          this._page = pages[0] ?? (await this.context.newPage())
+        } else {
+          this.browser = await chromium.launch({
+            headless: opts.headless,
+            ...(channel ? { channel } : {}),
+            args: opts.args,
+            proxy: opts.proxy
+          })
+          this.context = await this.browser.newContext({
+            viewport: { width: opts.width, height: opts.height }
+          })
+          this._page = await this.context.newPage()
+        }
+      }
+
+      try {
+        try {
+          await launchWithChannel(playwrightChannel)
+        } catch (channelErr) {
+          const channelMsg = channelErr instanceof Error ? channelErr.message : String(channelErr)
+          const missingBrandChannel =
+            playwrightChannel &&
+            (channelMsg.includes('is not found') ||
+              channelMsg.includes('not installed') ||
+              channelMsg.includes("Executable doesn't exist"))
+          if (!missingBrandChannel) {
+            throw channelErr
+          }
+          await launchWithChannel(undefined)
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        if (msg.includes("Executable doesn't exist") || msg.includes('playwright install')) {
+          throw new Error(
+            `Playwright Chromium binary not found. Run "npx playwright install chromium" and retry.\nOriginal error: ${msg}`
+          )
+        }
+        throw err
+      }
+
+      this._page!.setDefaultNavigationTimeout(this.timeoutMs)
+      this._page!.setDefaultTimeout(this.timeoutMs)
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      if (msg.includes("Executable doesn't exist") || msg.includes('playwright install')) {
-        throw new Error(
-          `Playwright Chromium binary not found. Run "npx playwright install chromium" and retry.\nOriginal error: ${msg}`
-        )
-      }
+      this.profileLock?.release()
+      this.profileLock = null
       throw err
     }
+  }
 
-    this._page!.setDefaultNavigationTimeout(this.timeoutMs)
-    this._page!.setDefaultTimeout(this.timeoutMs)
+  private async pollUntilLoggedIn(
+    page: Page,
+    opts: {
+      timeoutMs: number
+      pollIntervalMs: number
+      promptMessage: string
+      onPrompt?: (message: string) => void | Promise<void>
+      onSuccess?: () => void | Promise<void>
+    }
+  ): Promise<boolean> {
+    if (opts.onPrompt) {
+      await opts.onPrompt(opts.promptMessage)
+    } else {
+      console.log(opts.promptMessage)
+    }
+
+    const deadline = Date.now() + Math.max(0, opts.timeoutMs)
+    while (Date.now() < deadline) {
+      if (typeof page.isClosed === 'function' && page.isClosed()) {
+        return false
+      }
+      try {
+        if (await this.searcher.isLoggedIn(page)) {
+          await delay(Math.min(opts.pollIntervalMs, 250))
+          await opts.onSuccess?.()
+          return true
+        }
+      } catch {
+        // ignore transient navigation errors while user signs in
+      }
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) break
+      await delay(Math.min(opts.pollIntervalMs, remaining))
+    }
+
+    return false
   }
 
   private async ensureLoggedIn(retries = 2): Promise<boolean> {
     const page = this._page!
     for (let attempt = 0; attempt <= retries; attempt++) {
       await this.reloadIfDirty()
-      if (await this.searcher.isLoggedIn(page)) {
+      let ok = false
+      try {
+        ok = await this.searcher.isLoggedIn(page)
+      } catch {
+        ok = false
+      }
+      if (ok) {
         return true
       }
-      if (attempt === retries) {
-        return false
+
+      if (this.credentials) {
+        if (attempt === retries) {
+          break
+        }
+        this.dirty = true
+        await this.searcher.login(page, this.credentials)
+        continue
       }
-      this.dirty = true
-      await this.searcher.login(page, this.credentials)
+
+      break
     }
+
+    if (this.interactiveAuth && !this.headless) {
+      return this.pollUntilLoggedIn(page, {
+        timeoutMs: this.authTimeoutMs,
+        pollIntervalMs: this.authPollIntervalMs,
+        promptMessage: `[${this.id}] Session not signed in — complete login / 2FA in the open browser window (waiting up to ${Math.ceil(this.authTimeoutMs / 1000)}s)...`,
+        onPrompt: this.onAuthPrompt,
+        onSuccess: this.onAuthSuccess
+      })
+    }
+
     return false
   }
 

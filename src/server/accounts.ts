@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import type { Page } from 'playwright'
 
 import { Engine, type BrowserChannel, type EngineInitOptions } from '../core/Engine.js'
+import { PROFILE_OWNER_FILENAME } from '../core/nativeBrowser.js'
 import type { Query, QueryParams } from '../core/Query.js'
 import type { Results } from '../core/Results.js'
 import {
@@ -71,7 +72,7 @@ function createRealEngineHandle(engineId: string): ManagedEngineHandle {
 function hasSavedProfileFiles(dirPath: string): boolean {
   try {
     if (!fs.existsSync(dirPath)) return false
-    const entries = fs.readdirSync(dirPath)
+    const entries = fs.readdirSync(dirPath).filter((name) => name !== PROFILE_OWNER_FILENAME)
     return entries.length > 0
   } catch {
     return false
@@ -409,6 +410,7 @@ export class AccountSessionManager extends EventEmitter {
       profileDir: slot.profileDir,
       headless: this.headless,
       channel: this.channel,
+      lockOwner: 'server',
       nonBlockingCooldown: true,
       throttle: true
     })

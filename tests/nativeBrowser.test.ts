@@ -1,11 +1,17 @@
+import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import {
+  acquireProfileLock,
   allocateLoopbackPort,
   buildNativeChromeArgs,
   findNativeBrowserExecutable,
-  getCandidateBrowserPaths
+  getCandidateBrowserPaths,
+  inspectProfileLock,
+  PROFILE_OWNER_FILENAME,
+  ProfileLockedError
 } from '../src/core/nativeBrowser.js'
 
 describe('Native Chrome CDP Launcher Helper', () => {
@@ -68,5 +74,115 @@ describe('Native Chrome CDP Launcher Helper', () => {
     expect(Number.isInteger(port)).toBe(true)
     expect(port).toBeGreaterThan(1024)
     expect(port).toBeLessThanOrEqual(65535)
+  })
+
+  describe('Profile Lock Detection & Ownership Leases', () => {
+    const tempDirs: string[] = []
+
+    function makeTempProfileDir(): string {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fp-profile-lock-'))
+      tempDirs.push(dir)
+      return dir
+    }
+
+    afterEach(() => {
+      for (const dir of tempDirs.splice(0)) {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    })
+
+    it('acquires an in-process profile lock, rejects concurrent acquisition, and cleans up on release', () => {
+      const dir = makeTempProfileDir()
+      const lease = acquireProfileLock(dir, { source: 'cli', engineId: 'CX' })
+
+      expect(fs.existsSync(path.join(dir, PROFILE_OWNER_FILENAME))).toBe(true)
+      expect(() => acquireProfileLock(dir, { source: 'cli', engineId: 'CX' })).toThrow(
+        ProfileLockedError
+      )
+
+      lease.release()
+      expect(fs.existsSync(path.join(dir, PROFILE_OWNER_FILENAME))).toBe(false)
+
+      const secondLease = acquireProfileLock(dir, { source: 'server', engineId: 'CX' })
+      secondLease.release()
+    })
+
+    it('detects live server locks via .flightplan-owner.json and recovers from stale crashed PIDs', () => {
+      const dir = makeTempProfileDir()
+      const ownerPath = path.join(dir, PROFILE_OWNER_FILENAME)
+      fs.writeFileSync(
+        ownerPath,
+        JSON.stringify({
+          pid: 99991,
+          hostname: 'macbook.local',
+          source: 'server',
+          engineId: 'NH',
+          startedAt: new Date().toISOString()
+        })
+      )
+
+      let caught: unknown
+      try {
+        acquireProfileLock(dir, {
+          source: 'cli',
+          engineId: 'NH',
+          currentHostname: 'macbook.local',
+          currentPid: 12345,
+          isPidAliveFn: (pid) => pid === 99991
+        })
+      } catch (err) {
+        caught = err
+      }
+
+      expect(caught).toBeInstanceOf(ProfileLockedError)
+      expect((caught as ProfileLockedError).ownerSource).toBe('server')
+      expect((caught as ProfileLockedError).ownerPid).toBe(99991)
+      expect((caught as Error).message).toContain('Flightplan server')
+
+      // Stale crashed server PID is cleaned up and lock acquisition succeeds
+      const recovered = acquireProfileLock(dir, {
+        source: 'cli',
+        engineId: 'NH',
+        currentHostname: 'macbook.local',
+        currentPid: 12345,
+        isPidAliveFn: () => false
+      })
+      recovered.release()
+    })
+
+    it('detects POSIX Chromium SingletonLock symlinks for live browser PIDs and ignores stale symlinks', () => {
+      const dir = makeTempProfileDir()
+      fs.symlinkSync('mac-host.local-42424', path.join(dir, 'SingletonLock'))
+
+      const liveStatus = inspectProfileLock(dir, {
+        platform: 'darwin',
+        currentHostname: 'mac-host.local',
+        currentPid: 11111,
+        isPidAliveFn: (pid) => pid === 42424
+      })
+      expect(liveStatus).toEqual({
+        locked: true,
+        ownerPid: 42424,
+        ownerSource: 'browser'
+      })
+
+      expect(() =>
+        acquireProfileLock(dir, {
+          platform: 'darwin',
+          currentHostname: 'mac-host.local',
+          currentPid: 11111,
+          isPidAliveFn: (pid) => pid === 42424
+        })
+      ).toThrow(ProfileLockedError)
+
+      // Dead browser PID on SingletonLock is ignored
+      const staleLease = acquireProfileLock(dir, {
+        platform: 'darwin',
+        currentHostname: 'mac-host.local',
+        currentPid: 11111,
+        isPidAliveFn: () => false
+      })
+      staleLease.release()
+    })
   })
 })
