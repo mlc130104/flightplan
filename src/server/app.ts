@@ -16,6 +16,7 @@ import {
   DEFAULT_SEARCH_SETTINGS
 } from '../core/defaults.js'
 import { importOfflineBuffer } from '../core/offlineImport.js'
+import { daysBetween } from '../core/utils.js'
 import { getAllMetros, searchAirportsAndMetros } from '../data/metros.js'
 import type { FlightplanDb } from '../db/repository.js'
 import { listEngineModules } from '../engines/index.js'
@@ -28,7 +29,7 @@ import type {
   SearchFilterParams
 } from '../types.js'
 import { AccountSessionManager } from './accounts.js'
-import { LiveSearchQueue } from './liveQueue.js'
+import { LiveSearchQueue, MAX_SCAN_RANGE_DAYS } from './liveQueue.js'
 import { SystemNotifier } from './notifier.js'
 
 export interface CreateAppOptions {
@@ -257,7 +258,9 @@ export function createApp(db: FlightplanDb, options: CreateAppOptions = {}): exp
       toCity: iataSchema.optional(),
       fromCities: z.string().trim().optional(),
       toCities: z.string().trim().optional(),
-      date: dateSchema,
+      date: dateSchema.optional(),
+      startDate: dateSchema.optional(),
+      endDate: dateSchema.optional(),
       quantity: z.coerce.number().int().min(1).max(9).default(1),
       cabin: z.string().trim().optional(),
       engine: z.string().trim().optional(),
@@ -273,6 +276,27 @@ export function createApp(db: FlightplanDb, options: CreateAppOptions = {}): exp
       }
       if (!val.toCity && !val.toCities) {
         ctx.addIssue({ code: 'custom', path: ['toCity'], message: 'toCity or toCities is required' })
+      }
+      if (!val.date && !val.startDate) {
+        ctx.addIssue({ code: 'custom', path: ['startDate'], message: 'date or startDate is required' })
+      }
+      if (val.endDate && !val.startDate) {
+        ctx.addIssue({ code: 'custom', path: ['startDate'], message: 'startDate is required when endDate is set' })
+      }
+      if (val.startDate && val.endDate) {
+        if (val.endDate < val.startDate) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['endDate'],
+            message: `endDate (${val.endDate}) must be on or after startDate (${val.startDate})`
+          })
+        } else if (daysBetween(val.startDate, val.endDate) + 1 > MAX_SCAN_RANGE_DAYS) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['endDate'],
+            message: `Target scan range cannot exceed ${MAX_SCAN_RANGE_DAYS} days`
+          })
+        }
       }
     })
 
@@ -299,7 +323,9 @@ export function createApp(db: FlightplanDb, options: CreateAppOptions = {}): exp
           toCity: toCities[0],
           fromCities,
           toCities,
-          selectedDate: data.date,
+          selectedDate: data.date ?? data.startDate,
+          startDate: data.startDate,
+          endDate: data.endDate ?? (data.startDate ? data.startDate : undefined),
           quantity: data.quantity,
           cabin: cabins?.[0] ?? null,
           engines: parseCsvCodes(data.engine, 'engine code', /^[A-Z0-9]{2,8}$/),
@@ -408,8 +434,10 @@ export function createApp(db: FlightplanDb, options: CreateAppOptions = {}): exp
       toCity: iataSchema.optional(),
       fromCities: z.array(iataSchema).min(1).max(4).optional(),
       toCities: z.array(iataSchema).min(1).max(4).optional(),
-      departDate: dateSchema,
-      dates: z.array(dateSchema).min(1).max(15).optional(),
+      departDate: dateSchema.optional(),
+      startDate: dateSchema.optional(),
+      endDate: dateSchema.optional(),
+      dates: z.array(dateSchema).min(1).max(MAX_SCAN_RANGE_DAYS).optional(),
       flexDays: z.coerce.number().int().min(0).max(7).optional(),
       forceRefresh: z.boolean().optional(),
       skipFreshMinutes: z.coerce.number().int().min(0).max(1440).optional(),
@@ -449,6 +477,35 @@ export function createApp(db: FlightplanDb, options: CreateAppOptions = {}): exp
           path: ['toCity'],
           message: 'Origin and destination cannot be identical'
         })
+      }
+      if (!val.departDate && !val.startDate) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['startDate'],
+          message: 'startDate or departDate is required'
+        })
+      }
+      if (val.endDate && !val.startDate) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['startDate'],
+          message: 'startDate is required when endDate is provided'
+        })
+      }
+      if (val.startDate && val.endDate) {
+        if (val.endDate < val.startDate) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['endDate'],
+            message: `endDate (${val.endDate}) must be on or after startDate (${val.startDate})`
+          })
+        } else if (daysBetween(val.startDate, val.endDate) + 1 > MAX_SCAN_RANGE_DAYS) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['endDate'],
+            message: `Target scan range cannot exceed ${MAX_SCAN_RANGE_DAYS} days`
+          })
+        }
       }
     })
 

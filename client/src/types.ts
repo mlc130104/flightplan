@@ -393,6 +393,8 @@ export interface RibbonResponse {
   fromCities?: string[]
   toCities?: string[]
   selectedDate: string
+  startDate?: string
+  endDate?: string
   cabin: Cabin | null
   quantity: number
   days: RibbonDayItem[]
@@ -467,6 +469,8 @@ export interface LiveSearchJob {
   fromCities?: string[]
   toCities?: string[]
   departDate: string
+  startDate?: string
+  endDate?: string
   dates: string[]
   flexDays?: number
   forceRefresh?: boolean
@@ -499,6 +503,8 @@ export interface LiveBatchPlanPreview {
   fromCities: string[]
   toCities: string[]
   departDate: string
+  startDate?: string
+  endDate?: string
   dates: string[]
   flexDays: number
   forceRefresh: boolean
@@ -506,6 +512,8 @@ export interface LiveBatchPlanPreview {
   requiresConfirmation: boolean
   engines: LiveEnginePlanPreview[]
 }
+
+export type ScanRangeSpanPreset = 1 | 3 | 5 | 7 | 14
 
 export type FlexDaysOption = 0 | 1 | 2 | 3 | 7
 

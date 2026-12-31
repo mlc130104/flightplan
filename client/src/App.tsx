@@ -34,12 +34,17 @@ import { useSearchSettings } from './hooks/useSearchSettings'
 import { buildCalendarWindow } from './lib/calendar'
 import {
   addDaysIso,
+  applyScanRangePreset,
   buildAdjacentStepDates,
   CABIN_LABELS,
+  clampScanRange,
   groupAwardsByPhysicalFlight,
   moveProgramInOrder,
   orderByProgramPreference,
-  sortAwardsForOta
+  shiftScanRange,
+  sortAwardsForOta,
+  updateScanRangeEnd,
+  updateScanRangeStart
 } from './lib/ota'
 import type {
   AppConfig,
@@ -47,7 +52,6 @@ import type {
   Cabin,
   CalendarResponse,
   DbStats,
-  FlexDaysOption,
   FlightListGroupingMode,
   GroupedFlightGroup,
   LiveBatchPlanPreview,
@@ -56,16 +60,19 @@ import type {
   OtaViewMode,
   RibbonResponse,
   RouteStatRow,
+  ScanRangeSpanPreset,
   ScratchpadItemWithSync,
   ScratchpadRole,
   ScratchpadUpsertInput
 } from './types'
 
 const FLIGHT_PAGE_SIZE = 250
-const DEPART_DATE_KEY = 'flightplan_v2_depart_date'
+const SCAN_START_KEY = 'flightplan_v2_scan_start'
+const SCAN_END_KEY = 'flightplan_v2_scan_end'
+const LEGACY_DEPART_DATE_KEY = 'flightplan_v2_depart_date'
+const LEGACY_FLEX_DAYS_KEY = 'flightplan_v2_flex_days'
 const PRIMARY_CABIN_KEY = 'flightplan_v2_primary_cabin'
 const GROUPING_MODE_KEY = 'flightplan_v2_grouping_mode'
-const FLEX_DAYS_KEY = 'flightplan_v2_flex_days'
 const MULTIDAY_LAYOUT_KEY = 'flightplan_v2_multiday_layout'
 const SCRATCHPAD_DOCKED_KEY = 'flightplan_v2_scratchpad_docked'
 const PROGRAM_ORDER_KEY = 'flightplan_v2_program_order'
@@ -90,15 +97,30 @@ function formatDaySectionHeader(isoDate: string): string {
   })
 }
 
-function defaultDepartDate(): string {
+function defaultScanRange(): { startDate: string; endDate: string; hasPersisted: boolean } {
   try {
-    const saved = localStorage.getItem(DEPART_DATE_KEY)
-    if (saved && isValidDate(saved)) return saved
+    const savedStart = localStorage.getItem(SCAN_START_KEY)
+    const savedEnd = localStorage.getItem(SCAN_END_KEY)
+    if (savedStart && isValidDate(savedStart)) {
+      const endCandidate = savedEnd && isValidDate(savedEnd) ? savedEnd : savedStart
+      const clamped = clampScanRange(savedStart, endCandidate)
+      return { startDate: clamped.startDate, endDate: clamped.endDate, hasPersisted: true }
+    }
+    // Seamless one-time migration from legacy Anchor Date + +-Flex Days
+    const legacyDepart = localStorage.getItem(LEGACY_DEPART_DATE_KEY)
+    if (legacyDepart && isValidDate(legacyDepart)) {
+      const legacyFlexRaw = Number(localStorage.getItem(LEGACY_FLEX_DAYS_KEY))
+      const legacyFlex = [0, 1, 2, 3, 7].includes(legacyFlexRaw) ? legacyFlexRaw : 0
+      const start = addDaysIso(legacyDepart, -legacyFlex)
+      const end = addDaysIso(legacyDepart, legacyFlex)
+      const clamped = clampScanRange(start, end)
+      return { startDate: clamped.startDate, endDate: clamped.endDate, hasPersisted: true }
+    }
   } catch {
     // ignore storage errors
   }
-  const future = new Date(Date.now() + 14 * 24 * 3600 * 1000)
-  return future.toISOString().slice(0, 10)
+  const future = new Date(Date.now() + 14 * 24 * 3600 * 1000).toISOString().slice(0, 10)
+  return { startDate: future, endDate: future, hasPersisted: false }
 }
 
 function defaultPrimaryCabin(): Cabin {
@@ -123,18 +145,6 @@ function defaultGroupingMode(): FlightListGroupingMode {
     // ignore
   }
   return 'grouped'
-}
-
-function defaultFlexDays(): FlexDaysOption {
-  try {
-    const saved = Number(localStorage.getItem(FLEX_DAYS_KEY))
-    if ([0, 1, 2, 3, 7].includes(saved)) {
-      return saved as FlexDaysOption
-    }
-  } catch {
-    // ignore
-  }
-  return 0
 }
 
 function defaultMultiDayLayout(): MultiDayListLayout {
@@ -186,11 +196,13 @@ function computeTwelveMonthWindow(anchorDate: string): { startDate: string; endD
 }
 
 export function App() {
+  const [initialScanRange] = useState(defaultScanRange)
   const [config, setConfig] = useState<AppConfig | null>(null)
   const [stats, setStats] = useState<DbStats | null>(null)
   const [viewMode, setViewMode] = useState<OtaViewMode>('list')
-  const [departDate, setDepartDate] = useState<string>(defaultDepartDate)
-  const [flexDays, setFlexDays] = useState<FlexDaysOption>(defaultFlexDays)
+  const [scanStartDate, setScanStartDate] = useState<string>(initialScanRange.startDate)
+  const [scanEndDate, setScanEndDate] = useState<string>(initialScanRange.endDate)
+  const [rangeClampedNotice, setRangeClampedNotice] = useState<boolean>(false)
   const [selectedWindowDay, setSelectedWindowDay] = useState<string | null>(null)
   const [forceRefresh, setForceRefresh] = useState<boolean>(false)
   const [primaryCabin, setPrimaryCabin] = useState<Cabin>(defaultPrimaryCabin)
@@ -243,11 +255,12 @@ export function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(DEPART_DATE_KEY, departDate)
+      localStorage.setItem(SCAN_START_KEY, scanStartDate)
+      localStorage.setItem(SCAN_END_KEY, scanEndDate)
     } catch {
       // ignore
     }
-  }, [departDate])
+  }, [scanStartDate, scanEndDate])
 
   useEffect(() => {
     try {
@@ -264,14 +277,6 @@ export function App() {
       // ignore
     }
   }, [groupingMode])
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(FLEX_DAYS_KEY, String(flexDays))
-    } catch {
-      // ignore
-    }
-  }, [flexDays])
 
   useEffect(() => {
     try {
@@ -330,15 +335,15 @@ export function App() {
         setConfig(cfg)
         setStats(st)
         setScratchpadItems(pad.items)
-        try {
-          if (!localStorage.getItem(DEPART_DATE_KEY) && st.routes.length > 0) {
-            const best = [...st.routes].sort((a, b) => b.awardCount - a.awardCount)[0]
-            if (best?.minDate) {
-              setDepartDate(best.minDate)
-            }
+        if (!initialScanRange.hasPersisted && st.routes.length > 0) {
+          const best = [...st.routes].sort((a, b) => b.awardCount - a.awardCount)[0]
+          if (best?.minDate && isValidDate(best.minDate)) {
+            const endCandidate =
+              best.maxDate && isValidDate(best.maxDate) ? best.maxDate : best.minDate
+            const clamped = clampScanRange(best.minDate, endCandidate)
+            setScanStartDate(clamped.startDate)
+            setScanEndDate(clamped.endDate)
           }
-        } catch {
-          // ignore
         }
       })
       .catch((err) => {
@@ -347,7 +352,7 @@ export function App() {
         }
       })
     return () => controller.abort()
-  }, [])
+  }, [initialScanRange.hasPersisted])
 
   // Refresh stats & Scratchpad live-sync badges whenever a live task ingests new awards
   useEffect(() => {
@@ -364,22 +369,23 @@ export function App() {
 
   const allOriginsValid = useMemo(() => fromCities.every(isValidIata), [fromCities])
   const allDestsValid = useMemo(() => toCities.every(isValidIata), [toCities])
+  const isMultiDayRange = scanEndDate > scanStartDate
 
   const activeWindowRange = useMemo(() => {
-    if (flexDays > 0 && selectedWindowDay === null) {
+    if (isMultiDayRange && selectedWindowDay === null) {
       return {
-        startDate: addDaysIso(departDate, -flexDays),
-        endDate: addDaysIso(departDate, flexDays),
+        startDate: scanStartDate,
+        endDate: scanEndDate,
         exactDate: undefined as string | undefined
       }
     }
-    const target = selectedWindowDay && flexDays > 0 ? selectedWindowDay : departDate
+    const target = selectedWindowDay && isMultiDayRange ? selectedWindowDay : scanStartDate
     return {
       startDate: target,
       endDate: target,
       exactDate: target
     }
-  }, [departDate, flexDays, selectedWindowDay])
+  }, [scanStartDate, scanEndDate, isMultiDayRange, selectedWindowDay])
 
   const oneWayQueryFilters = useMemo(() => {
     const { startDate, endDate } =
@@ -396,9 +402,9 @@ export function App() {
     }
   }, [filters, fromCities, toCities, viewMode, activeWindowRange])
 
-  // Fetch Date Window Ribbon (`radiusDays = Math.max(3, flexDays)`)
+  // Fetch Target Scan Strip (exact [scanStartDate..scanEndDate] when multi-day, or 7-day context ribbon when 1 day)
   useEffect(() => {
-    if (!allOriginsValid || !allDestsValid || !isValidDate(departDate)) {
+    if (!allOriginsValid || !allDestsValid || !isValidDate(scanStartDate) || !isValidDate(scanEndDate)) {
       setRibbon(null)
       return
     }
@@ -411,14 +417,22 @@ export function App() {
         toCity: toCities[0],
         fromCities,
         toCities,
-        date: departDate,
+        ...(isMultiDayRange
+          ? {
+              startDate: scanStartDate,
+              endDate: scanEndDate,
+              date: selectedWindowDay ?? scanStartDate
+            }
+          : {
+              date: scanStartDate,
+              radiusDays: 3
+            }),
         quantity: filters.quantity,
         cabin: filters.cabins.length === 1 ? filters.cabins[0] : null,
         engines: filters.selectedEngines,
         maxStops: filters.maxStops,
         showPartner: filters.showPartner,
-        showWaitlisted: filters.showWaitlisted,
-        radiusDays: flexDays > 0 ? flexDays : 3
+        showWaitlisted: filters.showWaitlisted
       },
       controller.signal
     )
@@ -443,14 +457,16 @@ export function App() {
     filters.maxStops,
     filters.showPartner,
     filters.showWaitlisted,
-    departDate,
-    flexDays,
+    scanStartDate,
+    scanEndDate,
+    isMultiDayRange,
+    selectedWindowDay,
     refreshTick
   ])
 
-  // Fetch Flight List across Multi-O/D + active date window
+  // Fetch Flight List across Multi-O/D + active Target Scan Range
   useEffect(() => {
-    if (!allOriginsValid || !allDestsValid || !isValidDate(departDate)) {
+    if (!allOriginsValid || !allDestsValid || !isValidDate(scanStartDate) || !isValidDate(scanEndDate)) {
       setFlights([])
       setFlightsTotal(0)
       setFlightsHasMore(false)
@@ -488,7 +504,8 @@ export function App() {
     allDestsValid,
     oneWayQueryFilters,
     activeWindowRange,
-    departDate,
+    scanStartDate,
+    scanEndDate,
     refreshTick
   ])
 
@@ -574,7 +591,8 @@ export function App() {
     if (
       !allOriginsValid ||
       !allDestsValid ||
-      !isValidDate(departDate) ||
+      !isValidDate(scanStartDate) ||
+      !isValidDate(scanEndDate) ||
       runnableLiveEngines.length === 0
     ) {
       setLivePlan(null)
@@ -584,11 +602,12 @@ export function App() {
     const controller = new AbortController()
     previewLiveJob(
       {
-        mode: flexDays > 0 ? 'step_dates' : 'exact',
+        mode: isMultiDayRange ? 'step_dates' : 'exact',
         fromCities,
         toCities,
-        departDate,
-        flexDays,
+        startDate: scanStartDate,
+        endDate: scanEndDate,
+        departDate: scanStartDate,
         forceRefresh,
         cabin: primaryCabin,
         quantity: filters.quantity,
@@ -605,8 +624,9 @@ export function App() {
     allDestsValid,
     fromCities,
     toCities,
-    departDate,
-    flexDays,
+    scanStartDate,
+    scanEndDate,
+    isMultiDayRange,
     forceRefresh,
     primaryCabin,
     filters.quantity,
@@ -615,31 +635,76 @@ export function App() {
     refreshTick
   ])
 
-  const handleSelectDepartDate = useCallback(
-    (nextDate: string) => {
-      setDepartDate(nextDate)
-      setSelectedWindowDay(null)
-      if (nextDate < filters.startDate || nextDate > filters.endDate) {
-        updateFilters(computeTwelveMonthWindow(nextDate))
+  const syncCalendarRangeIfNeeded = useCallback(
+    (nextStart: string, nextEnd: string) => {
+      if (nextStart < filters.startDate || nextEnd > filters.endDate) {
+        updateFilters(computeTwelveMonthWindow(nextStart))
       }
     },
     [filters.startDate, filters.endDate, updateFilters]
   )
 
-  const handleSelectFlexDays = useCallback((nextFlex: FlexDaysOption) => {
-    setFlexDays(nextFlex)
-    setSelectedWindowDay(null)
-  }, [])
+  const handleSelectScanStartDate = useCallback(
+    (nextStart: string) => {
+      const next = updateScanRangeStart(scanStartDate, scanEndDate, nextStart)
+      setScanStartDate(next.startDate)
+      setScanEndDate(next.endDate)
+      setRangeClampedNotice(next.clamped)
+      setSelectedWindowDay(null)
+      syncCalendarRangeIfNeeded(next.startDate, next.endDate)
+    },
+    [scanStartDate, scanEndDate, syncCalendarRangeIfNeeded]
+  )
+
+  const handleSelectScanEndDate = useCallback(
+    (nextEnd: string) => {
+      const next = updateScanRangeEnd(scanStartDate, nextEnd)
+      setScanStartDate(next.startDate)
+      setScanEndDate(next.endDate)
+      setRangeClampedNotice(next.clamped)
+      setSelectedWindowDay(null)
+      syncCalendarRangeIfNeeded(next.startDate, next.endDate)
+    },
+    [scanStartDate, syncCalendarRangeIfNeeded]
+  )
+
+  const handleShiftScanRange = useCallback(
+    (deltaDays: number) => {
+      const next = shiftScanRange(scanStartDate, scanEndDate, deltaDays)
+      setScanStartDate(next.startDate)
+      setScanEndDate(next.endDate)
+      setRangeClampedNotice(false)
+      setSelectedWindowDay(null)
+      syncCalendarRangeIfNeeded(next.startDate, next.endDate)
+    },
+    [scanStartDate, scanEndDate, syncCalendarRangeIfNeeded]
+  )
+
+  const handleSelectScanSpanPreset = useCallback(
+    (days: ScanRangeSpanPreset) => {
+      const next = applyScanRangePreset(scanStartDate, days)
+      setScanStartDate(next.startDate)
+      setScanEndDate(next.endDate)
+      setRangeClampedNotice(false)
+      setSelectedWindowDay(null)
+      syncCalendarRangeIfNeeded(next.startDate, next.endDate)
+    },
+    [scanStartDate, syncCalendarRangeIfNeeded]
+  )
 
   const handleSelectRibbonDay = useCallback(
     (dayOrNull: string | null) => {
-      if (flexDays > 0) {
+      if (isMultiDayRange) {
         setSelectedWindowDay(dayOrNull)
       } else if (dayOrNull) {
-        handleSelectDepartDate(dayOrNull)
+        setScanStartDate(dayOrNull)
+        setScanEndDate(dayOrNull)
+        setRangeClampedNotice(false)
+        setSelectedWindowDay(null)
+        syncCalendarRangeIfNeeded(dayOrNull, dayOrNull)
       }
     },
-    [flexDays, handleSelectDepartDate]
+    [isMultiDayRange, syncCalendarRangeIfNeeded]
   )
 
   const handleSelectPrimaryCabin = useCallback(
@@ -661,19 +726,24 @@ export function App() {
   const handleToggleViewMode = useCallback(
     (mode: OtaViewMode) => {
       if (mode === 'calendar') {
-        const win = computeTwelveMonthWindow(departDate)
+        const win = computeTwelveMonthWindow(scanStartDate)
         updateFilters(win)
       }
       setViewMode(mode)
     },
-    [departDate, updateFilters]
+    [scanStartDate, updateFilters]
   )
 
   const handleSelectCachedRoute = useCallback(
     (route: RouteStatRow) => {
       applyCachedRoute(route)
       if (route.minDate && isValidDate(route.minDate)) {
-        setDepartDate(route.minDate)
+        const endCandidate =
+          route.maxDate && isValidDate(route.maxDate) ? route.maxDate : route.minDate
+        const clamped = clampScanRange(route.minDate, endCandidate)
+        setScanStartDate(clamped.startDate)
+        setScanEndDate(clamped.endDate)
+        setRangeClampedNotice(clamped.clamped)
         setSelectedWindowDay(null)
       }
       setViewMode('list')
@@ -686,11 +756,12 @@ export function App() {
     setError(null)
     try {
       const res = await enqueueLiveJob({
-        mode: flexDays > 0 ? 'step_dates' : 'exact',
+        mode: isMultiDayRange ? 'step_dates' : 'exact',
         fromCities,
         toCities,
-        departDate,
-        flexDays,
+        startDate: scanStartDate,
+        endDate: scanEndDate,
+        departDate: scanStartDate,
         forceRefresh,
         cabin: primaryCabin,
         quantity: filters.quantity,
@@ -702,10 +773,11 @@ export function App() {
     }
   }, [
     runnableLiveEngines,
-    flexDays,
+    isMultiDayRange,
     fromCities,
     toCities,
-    departDate,
+    scanStartDate,
+    scanEndDate,
     forceRefresh,
     primaryCabin,
     filters.quantity,
@@ -721,13 +793,13 @@ export function App() {
           .filter((d) => d.state === 'available' || d.state === 'checked-empty')
           .map((d) => d.date)
       )
-      const dates = buildAdjacentStepDates(departDate, radius, checkedSet)
+      const dates = buildAdjacentStepDates(scanStartDate, radius, checkedSet)
       try {
         const res = await enqueueLiveJob({
           mode: 'step_dates',
           fromCities,
           toCities,
-          departDate,
+          departDate: scanStartDate,
           dates,
           forceRefresh,
           cabin: primaryCabin,
@@ -742,7 +814,7 @@ export function App() {
     [
       runnableLiveEngines,
       ribbon,
-      departDate,
+      scanStartDate,
       fromCities,
       toCities,
       forceRefresh,
@@ -756,13 +828,16 @@ export function App() {
     async (cabin: Cabin) => {
       if (!runnableLiveEngines.includes('NH')) return
       setError(null)
+      const targetStart = selectedWindowDay ?? scanStartDate
+      const targetEnd = selectedWindowDay ?? scanEndDate
       try {
         const res = await enqueueLiveJob({
           mode: 'extra_cabin',
           fromCities,
           toCities,
-          departDate,
-          flexDays: 0,
+          startDate: targetStart,
+          endDate: targetEnd,
+          departDate: targetStart,
           forceRefresh: true,
           cabin,
           quantity: filters.quantity,
@@ -773,7 +848,16 @@ export function App() {
         setError((err as Error).message || 'Failed to enqueue NH cabin search')
       }
     },
-    [runnableLiveEngines, fromCities, toCities, filters.quantity, departDate, upsertJob]
+    [
+      runnableLiveEngines,
+      fromCities,
+      toCities,
+      filters.quantity,
+      selectedWindowDay,
+      scanStartDate,
+      scanEndDate,
+      upsertJob
+    ]
   )
 
   const handleContinueJob = useCallback(
@@ -894,8 +978,9 @@ export function App() {
           mode: 'exact',
           fromCities: [item.fromCity],
           toCities: [item.toCity],
+          startDate: item.flightDate,
+          endDate: item.flightDate,
           departDate: item.flightDate,
-          flexDays: 0,
           forceRefresh: true,
           cabin: item.cabin,
           quantity: filters.quantity,
@@ -920,7 +1005,7 @@ export function App() {
     [flights, sortBy, primaryCabin, programOrder]
   )
 
-  const isMultiDayShowing = flexDays > 0 && selectedWindowDay === null
+  const isMultiDayShowing = isMultiDayRange && selectedWindowDay === null
 
   const groupedByDaySections = useMemo(() => {
     if (!isMultiDayShowing || multiDayLayout !== 'day_sections') return null
@@ -1009,8 +1094,9 @@ export function App() {
 
             <OtaSearchBar
               filters={filters}
-              departDate={departDate}
-              flexDays={flexDays}
+              scanStartDate={scanStartDate}
+              scanEndDate={scanEndDate}
+              rangeClampedNotice={rangeClampedNotice}
               forceRefresh={forceRefresh}
               livePlan={livePlan}
               primaryCabin={primaryCabin}
@@ -1022,8 +1108,10 @@ export function App() {
               liveMutedByEngine={liveMutedByEngine}
               activeJobs={activeJobs}
               onUpdateFilters={updateFilters}
-              onSelectDepartDate={handleSelectDepartDate}
-              onSelectFlexDays={handleSelectFlexDays}
+              onSelectScanStartDate={handleSelectScanStartDate}
+              onSelectScanEndDate={handleSelectScanEndDate}
+              onShiftScanRange={handleShiftScanRange}
+              onSelectScanSpanPreset={handleSelectScanSpanPreset}
               onToggleForceRefresh={setForceRefresh}
               onSelectPrimaryCabin={handleSelectPrimaryCabin}
               onSwapRoute={handleSwapRoute}
@@ -1045,8 +1133,8 @@ export function App() {
                 <SevenDayRibbon
                   ribbon={ribbon}
                   loading={ribbonLoading}
-                  anchorDate={departDate}
-                  flexDays={flexDays}
+                  scanStartDate={scanStartDate}
+                  scanEndDate={scanEndDate}
                   selectedWindowDay={selectedWindowDay}
                   config={config}
                   canFetchLive={runnableLiveEngines.length > 0}
@@ -1091,11 +1179,6 @@ export function App() {
                             <div className="flex items-center justify-between px-1 text-xs">
                               <h3 className="text-sm font-bold text-slate-100">
                                 {formatDaySectionHeader(day)}
-                                {day === departDate && (
-                                  <span className="ml-2 text-xs font-normal text-sky-300">
-                                    ★ Anchor date
-                                  </span>
-                                )}
                               </h3>
                               <span className="text-slate-400">
                                 {dayGroups.length} {dayGroups.length === 1 ? 'flight' : 'flights'}
@@ -1139,11 +1222,6 @@ export function App() {
                           <div className="flex items-center justify-between px-1 text-xs">
                             <h3 className="text-sm font-bold text-slate-100">
                               {formatDaySectionHeader(day)}
-                              {day === departDate && (
-                                <span className="ml-2 text-xs font-normal text-sky-300">
-                                  ★ Anchor date
-                                </span>
-                              )}
                             </h3>
                             <span className="text-slate-400">
                               {dayAwards.length}{' '}
@@ -1202,13 +1280,13 @@ export function App() {
                     <div className="space-y-1">
                       <h2 className="text-sm font-semibold text-slate-200">
                         No cached {fromCities.join(', ')} → {toCities.join(', ')} award flights on{' '}
-                        {flexDays > 0 && selectedWindowDay === null
-                          ? `${addDaysIso(departDate, -flexDays)} .. ${addDaysIso(departDate, flexDays)}`
-                          : (selectedWindowDay ?? departDate)}
+                        {isMultiDayRange && selectedWindowDay === null
+                          ? `${scanStartDate} → ${scanEndDate}`
+                          : (selectedWindowDay ?? scanStartDate)}
                       </h2>
                       <p className="text-xs text-slate-400 max-w-lg mx-auto">
                         {runnableLiveEngines.length > 0
-                          ? `Click Fetch Live to query ${runnableLiveEngines.join(' & ')} for ${CABIN_LABELS[primaryCabin]}, widen ± Days, or explore cached dates in the 12-Month Calendar.`
+                          ? `Click Fetch Live to query ${runnableLiveEngines.join(' & ')} for ${CABIN_LABELS[primaryCabin]}, widen your Target Scan Range, or explore cached dates in the 12-Month Calendar.`
                           : 'Enable an available live program (AS Atmos works anonymously; CX & NH use Sign in Chrome) or switch to the 12-Month Calendar to browse cached dates.'}
                       </p>
                     </div>
@@ -1249,10 +1327,12 @@ export function App() {
                 <MultiMonthGrid
                   window={calendarWindow}
                   config={config}
-                  selectedDate={departDate}
+                  selectedDate={selectedWindowDay ?? scanStartDate}
                   pinnedOutbound={null}
                   onSelectDate={(clickedDate) => {
-                    setDepartDate(clickedDate)
+                    setScanStartDate(clickedDate)
+                    setScanEndDate(clickedDate)
+                    setRangeClampedNotice(false)
                     setSelectedWindowDay(null)
                     setViewMode('list')
                   }}
@@ -1313,7 +1393,7 @@ export function App() {
           startDate: activeWindowRange.startDate,
           endDate: activeWindowRange.endDate,
           cabins: filters.cabins,
-          departDate,
+          departDate: selectedWindowDay ?? scanStartDate,
           quantity: filters.quantity
         }}
         onImportSuccess={() => setRefreshTick((n) => n + 1)}

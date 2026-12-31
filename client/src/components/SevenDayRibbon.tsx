@@ -2,13 +2,13 @@ import { FastForward, Loader2 } from 'lucide-react'
 
 import { getEngineTheme } from '../lib/engineTheme'
 import { formatRelativeFreshness } from '../lib/ota'
-import type { AppConfig, FlexDaysOption, RibbonDayItem, RibbonResponse } from '../types'
+import type { AppConfig, RibbonDayItem, RibbonResponse } from '../types'
 
 interface SevenDayRibbonProps {
   ribbon: RibbonResponse | null
   loading: boolean
-  anchorDate: string
-  flexDays: FlexDaysOption
+  scanStartDate: string
+  scanEndDate: string
   selectedWindowDay: string | null
   config: AppConfig | null
   canFetchLive: boolean
@@ -32,8 +32,8 @@ function formatRibbonDayHeader(isoDate: string): { weekday: string; monthDay: st
 export function SevenDayRibbon({
   ribbon,
   loading,
-  anchorDate,
-  flexDays,
+  scanStartDate,
+  scanEndDate,
   selectedWindowDay,
   config,
   canFetchLive,
@@ -42,6 +42,7 @@ export function SevenDayRibbon({
   onStepFetchDates
 }: SevenDayRibbonProps) {
   const days: RibbonDayItem[] = ribbon?.days ?? []
+  const isMultiDayRange = scanEndDate > scanStartDate
   const totalWindowAwards = days.reduce((sum, d) => sum + d.awardCount, 0)
 
   return (
@@ -49,19 +50,21 @@ export function SevenDayRibbon({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="font-semibold text-slate-200">
-            {flexDays > 0 ? `Date Window Strip (±${flexDays}d)` : '7-Day Miles Ribbon'}
+            {isMultiDayRange
+              ? `Target Scan Strip (${days.length}d · ${scanStartDate} → ${scanEndDate})`
+              : '7-Day Context Ribbon'}
           </span>
           <span className="text-slate-500">·</span>
           <span className="text-slate-400">
-            {flexDays > 0
-              ? 'Filter down to one day or view all days in the active window'
-              : 'Click any date to inspect cached flights, or step live via arrow/upsell'}
+            {isMultiDayRange
+              ? 'Filter down to one day or view all days in your scan range'
+              : 'Click any adjacent date to jump, or step live via arrow/upsell'}
           </span>
           {loading && <Loader2 className="w-3.5 h-3.5 text-sky-400 animate-spin" />}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {flexDays > 0 && (
+          {isMultiDayRange && (
             <button
               type="button"
               onClick={() => onSelectDay(null)}
@@ -75,7 +78,7 @@ export function SevenDayRibbon({
             </button>
           )}
 
-          {flexDays === 0 && (
+          {!isMultiDayRange && (
             <>
               <button
                 type="button"
@@ -103,16 +106,16 @@ export function SevenDayRibbon({
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
         {days.map((day) => {
           const { weekday, monthDay } = formatRibbonDayHeader(day.date)
-          const isAnchor = day.date === anchorDate
-          const active =
-            flexDays > 0 ? selectedWindowDay === day.date : day.date === anchorDate
+          const active = isMultiDayRange
+            ? selectedWindowDay === day.date
+            : day.date === scanStartDate
 
           return (
             <button
               key={day.date}
               type="button"
               onClick={() => {
-                if (flexDays > 0 && selectedWindowDay === day.date) {
+                if (isMultiDayRange && selectedWindowDay === day.date) {
                   onSelectDay(null)
                 } else {
                   onSelectDay(day.date)
@@ -133,7 +136,6 @@ export function SevenDayRibbon({
                   }`}
                 >
                   {weekday}, {monthDay}
-                  {isAnchor && flexDays > 0 ? ' ★' : ''}
                 </span>
                 <div className="flex items-center gap-1">
                   {day.engines.map((e) => {

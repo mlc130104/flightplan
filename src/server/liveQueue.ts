@@ -21,6 +21,7 @@ import type {
 import type { AccountSessionManager } from './accounts.js'
 
 export const LIVE_BATCH_CONFIRM_THRESHOLD = 15
+export const MAX_SCAN_RANGE_DAYS = 31
 export const DEFAULT_SKIP_FRESH_MINUTES = DEFAULT_SEARCH_SETTINGS.freshnessTtlMinutes
 
 export interface EnqueueLiveJobInput {
@@ -29,7 +30,9 @@ export interface EnqueueLiveJobInput {
   toCity?: string
   fromCities?: string[]
   toCities?: string[]
-  departDate: string
+  departDate?: string
+  startDate?: string
+  endDate?: string
   dates?: string[]
   flexDays?: number
   forceRefresh?: boolean
@@ -80,16 +83,75 @@ function normalizeCityArray(primary?: string, list?: readonly string[]): string[
   return out.slice(0, 4)
 }
 
-function buildWindowDates(departDate: string, dates?: readonly string[], flexDays?: number): string[] {
-  if (dates && dates.length > 0) {
-    return [...new Set(dates.map((d) => d.trim()).filter(Boolean))]
+interface ResolvedScanWindow {
+  dates: string[]
+  startDate: string
+  endDate: string
+  anchorDate: string
+  flexDays: number
+  chronologicalPriority: boolean
+}
+
+function buildScanWindow(input: {
+  departDate?: string
+  startDate?: string
+  endDate?: string
+  dates?: readonly string[]
+  flexDays?: number
+}): ResolvedScanWindow {
+  if (input.dates && input.dates.length > 0) {
+    const unique = [...new Set(input.dates.map((d) => d.trim()).filter(Boolean))].slice(
+      0,
+      MAX_SCAN_RANGE_DAYS
+    )
+    const sorted = [...unique].sort((a, b) => a.localeCompare(b))
+    const startDate = input.startDate?.trim() || sorted[0]
+    const endDate = input.endDate?.trim() || sorted[sorted.length - 1]
+    const anchorDate = input.departDate?.trim() || startDate
+    const flex = Math.min(7, Math.max(0, Math.trunc(input.flexDays ?? 0)))
+    return {
+      dates: unique,
+      startDate,
+      endDate,
+      anchorDate,
+      flexDays: flex,
+      chronologicalPriority: flex === 0
+    }
   }
-  const flex = Math.min(7, Math.max(0, Math.trunc(flexDays ?? 0)))
-  const out: string[] = []
+
+  if (input.startDate) {
+    const startDate = input.startDate.trim()
+    const rawEnd = (input.endDate ?? input.startDate).trim()
+    const clampedSpan = Math.min(MAX_SCAN_RANGE_DAYS - 1, Math.max(0, daysBetween(startDate, rawEnd)))
+    const dates: string[] = []
+    for (let i = 0; i <= clampedSpan; i++) {
+      dates.push(addDays(startDate, i))
+    }
+    const endDate = dates[dates.length - 1]
+    return {
+      dates,
+      startDate,
+      endDate,
+      anchorDate: input.departDate?.trim() || startDate,
+      flexDays: 0,
+      chronologicalPriority: true
+    }
+  }
+
+  const anchorDate = (input.departDate ?? '').trim()
+  const flex = Math.min(7, Math.max(0, Math.trunc(input.flexDays ?? 0)))
+  const dates: string[] = []
   for (let offset = -flex; offset <= flex; offset++) {
-    out.push(addDays(departDate, offset))
+    dates.push(addDays(anchorDate, offset))
   }
-  return out
+  return {
+    dates,
+    startDate: dates[0],
+    endDate: dates[dates.length - 1],
+    anchorDate,
+    flexDays: flex,
+    chronologicalPriority: flex === 0
+  }
 }
 
 export class LiveSearchQueue extends EventEmitter {
@@ -140,6 +202,7 @@ export class LiveSearchQueue extends EventEmitter {
     toCities: string[]
     anchorDate: string
     dates: string[]
+    chronologicalPriority: boolean
     cabin: Cabin
     forceRefresh: boolean
     skipFreshMinutes: number
@@ -243,10 +306,13 @@ export class LiveSearchQueue extends EventEmitter {
     let willPauseForCooldown = 0
 
     if (eligibility.ok && uncachedCandidates.length > 0) {
-      // 1. Prioritize primary O/D pairs and dates closest to the anchor date for burst allocation
+      // 1. Prioritize primary O/D pairs; in Target Scan Range mode allocate strictly chronologically
+      // (`startDate -> endDate`), while preserving anchor-distance priority for legacy `flexDays > 0`.
       const byPriority = [...uncachedCandidates].sort((a, b) => {
         if (a.pairIndex !== b.pairIndex) return a.pairIndex - b.pairIndex
-        if (a.anchorDistance !== b.anchorDistance) return a.anchorDistance - b.anchorDistance
+        if (!params.chronologicalPriority && a.anchorDistance !== b.anchorDistance) {
+          return a.anchorDistance - b.anchorDistance
+        }
         return a.departDate.localeCompare(b.departDate)
       })
 
@@ -255,7 +321,7 @@ export class LiveSearchQueue extends EventEmitter {
       willRunNow = runSet.length
       willPauseForCooldown = pausedSet.length
 
-      // 2. Within the active burst, sort chronologically per O/D pair so CX upsell, AS ribbon, and NH +-1d arrow step sequentially!
+      // 2. Within the active burst, sort chronologically per O/D pair so CX upsell, AS ribbon, BA TabSelection, and NH +-1d arrow step sequentially!
       runSet.sort((a, b) => {
         if (a.pairIndex !== b.pairIndex) return a.pairIndex - b.pairIndex
         return a.departDate.localeCompare(b.departDate)
@@ -263,7 +329,9 @@ export class LiveSearchQueue extends EventEmitter {
 
       pausedSet.sort((a, b) => {
         if (a.pairIndex !== b.pairIndex) return a.pairIndex - b.pairIndex
-        if (a.anchorDistance !== b.anchorDistance) return a.anchorDistance - b.anchorDistance
+        if (!params.chronologicalPriority && a.anchorDistance !== b.anchorDistance) {
+          return a.anchorDistance - b.anchorDistance
+        }
         return a.departDate.localeCompare(b.departDate)
       })
 
@@ -313,9 +381,7 @@ export class LiveSearchQueue extends EventEmitter {
   previewPlan(input: EnqueueLiveJobInput): LiveBatchPlanPreview {
     const fromCities = normalizeCityArray(input.fromCity, input.fromCities)
     const toCities = normalizeCityArray(input.toCity, input.toCities)
-    const departDate = input.departDate.trim()
-    const flexDays = Math.min(7, Math.max(0, Math.trunc(input.flexDays ?? 0)))
-    const dates = buildWindowDates(departDate, input.dates, flexDays)
+    const scanWindow = buildScanWindow(input)
     const forceRefresh = Boolean(input.forceRefresh)
     const skipFreshMinutes = forceRefresh
       ? 0
@@ -329,8 +395,9 @@ export class LiveSearchQueue extends EventEmitter {
           engine,
           fromCities,
           toCities,
-          anchorDate: departDate,
-          dates,
+          anchorDate: scanWindow.anchorDate,
+          dates: scanWindow.dates,
+          chronologicalPriority: scanWindow.chronologicalPriority,
           cabin: input.cabin,
           forceRefresh,
           skipFreshMinutes,
@@ -346,9 +413,11 @@ export class LiveSearchQueue extends EventEmitter {
     return {
       fromCities,
       toCities,
-      departDate,
-      dates,
-      flexDays,
+      departDate: scanWindow.anchorDate,
+      startDate: scanWindow.startDate,
+      endDate: scanWindow.endDate,
+      dates: scanWindow.dates,
+      flexDays: scanWindow.flexDays,
       forceRefresh,
       maxQueriesForSingleEngine,
       requiresConfirmation: maxQueriesForSingleEngine > LIVE_BATCH_CONFIRM_THRESHOLD,
@@ -362,11 +431,10 @@ export class LiveSearchQueue extends EventEmitter {
     const toCities = normalizeCityArray(input.toCity, input.toCities)
     const fromCity = fromCities[0] ?? (input.fromCity ?? '').trim().toUpperCase()
     const toCity = toCities[0] ?? (input.toCity ?? '').trim().toUpperCase()
-    const departDate = input.departDate.trim()
-    const flexDays = Math.min(7, Math.max(0, Math.trunc(input.flexDays ?? 0)))
-    const uniqueDates = buildWindowDates(departDate, input.dates, flexDays)
-    // Backwards-compatible default: explicit `exact` single-date clicks refresh unless `skipFreshMinutes` or `flexDays > 0` / multi-O/D delta mode is used;
-    // when `forceRefresh` is explicitly passed as `false`, honor 60-minute delta skipping even on single-date searches.
+    const scanWindow = buildScanWindow(input)
+    const uniqueDates = scanWindow.dates
+    // Backwards-compatible default: explicit `exact` single-date clicks refresh unless `skipFreshMinutes` or multi-day / multi-O/D delta mode is used;
+    // when `forceRefresh` is explicitly passed as `false`, honor delta skipping even on single-date searches.
     const forceRefresh =
       input.forceRefresh !== undefined
         ? input.forceRefresh
@@ -389,8 +457,9 @@ export class LiveSearchQueue extends EventEmitter {
         engine,
         fromCities,
         toCities,
-        anchorDate: departDate,
+        anchorDate: scanWindow.anchorDate,
         dates: uniqueDates,
+        chronologicalPriority: scanWindow.chronologicalPriority,
         cabin: input.cabin,
         forceRefresh,
         skipFreshMinutes,
@@ -406,9 +475,11 @@ export class LiveSearchQueue extends EventEmitter {
       toCity,
       fromCities,
       toCities,
-      departDate,
+      departDate: scanWindow.anchorDate,
+      startDate: scanWindow.startDate,
+      endDate: scanWindow.endDate,
       dates: uniqueDates,
-      flexDays,
+      flexDays: scanWindow.flexDays,
       forceRefresh,
       cabin: input.cabin,
       quantity: input.quantity,

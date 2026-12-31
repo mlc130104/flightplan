@@ -1,19 +1,26 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  applyScanRangePreset,
   buildAdjacentStepDates,
   buildExternalBookingLink,
   buildOfferPinKey,
   buildScratchpadUpsertPayload,
   CABIN_DISPLAY_ORDER,
+  clampScanRange,
+  diffDaysIso,
   formatDurationMinutes,
   formatRelativeFreshness,
   formatScratchpadMarkdown,
   groupAwardsByPhysicalFlight,
+  MAX_SCAN_RANGE_DAYS,
   moveProgramInOrder,
   orderByProgramPreference,
   selectRepresentativeOfferForCabin,
-  sortAwardsForOta
+  shiftScanRange,
+  sortAwardsForOta,
+  updateScanRangeEnd,
+  updateScanRangeStart
 } from '../src/lib/ota'
 import type { AwardWithSegments, OfferRow, ScratchpadItemWithSync } from '../src/types'
 
@@ -542,5 +549,64 @@ describe('OTA Helpers (Milestone 7C)', () => {
       ['CX', 'AS']
     )
     expect(groupedPrice[0].programAwards.map((p) => p.engine)).toEqual(['AS', 'CX'])
+  })
+
+  it('handles Target Scan Range calculations, auto-sync, shifting, presets, and 31-day clamping', () => {
+    expect(MAX_SCAN_RANGE_DAYS).toBe(31)
+    expect(diffDaysIso('2027-05-01', '2027-05-05')).toBe(4)
+
+    // Clamping >31d ranges
+    expect(clampScanRange('2027-05-01', '2027-06-15')).toEqual({
+      startDate: '2027-05-01',
+      endDate: '2027-05-31',
+      dayCount: 31,
+      clamped: true
+    })
+    expect(clampScanRange('2027-05-10', '2027-05-05')).toEqual({
+      startDate: '2027-05-10',
+      endDate: '2027-05-10',
+      dayCount: 1,
+      clamped: false
+    })
+
+    // Moving Scan Start past Scan End preserves previous range width (5d span -> 5d span)
+    expect(updateScanRangeStart('2027-05-01', '2027-05-05', '2027-06-10')).toEqual({
+      startDate: '2027-06-10',
+      endDate: '2027-06-14',
+      clamped: false
+    })
+    // Moving Scan Start earlier beyond 31d clamps Scan End
+    expect(updateScanRangeStart('2027-06-01', '2027-06-10', '2027-05-01')).toEqual({
+      startDate: '2027-05-01',
+      endDate: '2027-05-31',
+      clamped: true
+    })
+
+    // Moving Scan End before Scan Start snaps Start = End
+    expect(updateScanRangeEnd('2027-05-10', '2027-05-04')).toEqual({
+      startDate: '2027-05-04',
+      endDate: '2027-05-04',
+      clamped: false
+    })
+    // Moving Scan End >31d after Start clamps to Start + 30d
+    expect(updateScanRangeEnd('2027-05-01', '2027-06-10')).toEqual({
+      startDate: '2027-05-01',
+      endDate: '2027-05-31',
+      clamped: true
+    })
+
+    // Whole-range shifting and span presets
+    expect(shiftScanRange('2027-05-01', '2027-05-05', 2)).toEqual({
+      startDate: '2027-05-03',
+      endDate: '2027-05-07'
+    })
+    expect(applyScanRangePreset('2027-05-01', 1)).toEqual({
+      startDate: '2027-05-01',
+      endDate: '2027-05-01'
+    })
+    expect(applyScanRangePreset('2027-05-01', 7)).toEqual({
+      startDate: '2027-05-01',
+      endDate: '2027-05-07'
+    })
   })
 })

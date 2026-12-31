@@ -74,10 +74,96 @@ export function moveProgramInOrder(
   return next
 }
 
+export const MAX_SCAN_RANGE_DAYS = 31
+
 export function addDaysIso(isoDate: string, deltaDays: number): string {
   const [y, m, d] = isoDate.split('-').map(Number)
   const dt = new Date(Date.UTC(y, m - 1, d + deltaDays))
   return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`
+}
+
+export function diffDaysIso(startIso: string, endIso: string): number {
+  const [sy, sm, sd] = startIso.split('-').map(Number)
+  const [ey, em, ed] = endIso.split('-').map(Number)
+  const sMs = Date.UTC(sy, sm - 1, sd)
+  const eMs = Date.UTC(ey, em - 1, ed)
+  return Math.round((eMs - sMs) / (24 * 60 * 60 * 1000))
+}
+
+export function clampScanRange(
+  startIso: string,
+  endIso: string,
+  maxDays = MAX_SCAN_RANGE_DAYS
+): { startDate: string; endDate: string; dayCount: number; clamped: boolean } {
+  const startDate = startIso
+  if (endIso < startDate) {
+    return { startDate, endDate: startDate, dayCount: 1, clamped: false }
+  }
+  const span = diffDaysIso(startDate, endIso)
+  const maxSpan = Math.max(0, maxDays - 1)
+  if (span > maxSpan) {
+    return {
+      startDate,
+      endDate: addDaysIso(startDate, maxSpan),
+      dayCount: maxSpan + 1,
+      clamped: true
+    }
+  }
+  return { startDate, endDate: endIso, dayCount: span + 1, clamped: false }
+}
+
+export function updateScanRangeStart(
+  prevStart: string,
+  prevEnd: string,
+  nextStart: string,
+  maxDays = MAX_SCAN_RANGE_DAYS
+): { startDate: string; endDate: string; clamped: boolean } {
+  const prevSpan = Math.max(0, diffDaysIso(prevStart, prevEnd))
+  if (nextStart > prevEnd) {
+    const cappedSpan = Math.min(prevSpan, Math.max(0, maxDays - 1))
+    return {
+      startDate: nextStart,
+      endDate: addDaysIso(nextStart, cappedSpan),
+      clamped: prevSpan > cappedSpan
+    }
+  }
+  const { startDate, endDate, clamped } = clampScanRange(nextStart, prevEnd, maxDays)
+  return { startDate, endDate, clamped }
+}
+
+export function updateScanRangeEnd(
+  prevStart: string,
+  nextEnd: string,
+  maxDays = MAX_SCAN_RANGE_DAYS
+): { startDate: string; endDate: string; clamped: boolean } {
+  if (nextEnd < prevStart) {
+    return { startDate: nextEnd, endDate: nextEnd, clamped: false }
+  }
+  const { startDate, endDate, clamped } = clampScanRange(prevStart, nextEnd, maxDays)
+  return { startDate, endDate, clamped }
+}
+
+export function shiftScanRange(
+  startIso: string,
+  endIso: string,
+  deltaDays: number
+): { startDate: string; endDate: string } {
+  return {
+    startDate: addDaysIso(startIso, deltaDays),
+    endDate: addDaysIso(endIso, deltaDays)
+  }
+}
+
+export function applyScanRangePreset(
+  startIso: string,
+  days: number,
+  maxDays = MAX_SCAN_RANGE_DAYS
+): { startDate: string; endDate: string } {
+  const clampedDays = Math.min(maxDays, Math.max(1, Math.trunc(days)))
+  return {
+    startDate: startIso,
+    endDate: addDaysIso(startIso, clampedDays - 1)
+  }
 }
 
 /**

@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 
 import { parseCashFees } from '../core/Award.js'
 import { computeLongestSegmentCabin } from '../core/parserUtils.js'
-import { addDays } from '../core/utils.js'
+import { addDays, daysBetween } from '../core/utils.js'
 import {
   expandMetroCode,
   expandMultiAirportFilterCodes,
@@ -1251,7 +1251,9 @@ export class FlightplanDb {
     toCity: string
     fromCities?: readonly string[]
     toCities?: readonly string[]
-    selectedDate: string
+    selectedDate?: string
+    startDate?: string
+    endDate?: string
     quantity: number
     cabin?: Cabin | null
     engines?: string[]
@@ -1263,9 +1265,31 @@ export class FlightplanDb {
   }): RibbonResponse {
     const origins = resolveOriginCodes(params)
     const dests = resolveDestCodes(params)
-    const radius = Math.min(7, Math.max(0, params.radiusDays ?? 3))
-    const startDate = addDays(params.selectedDate, -radius)
-    const endDate = addDays(params.selectedDate, radius)
+    const hasExplicitRange = Boolean(params.startDate)
+    let startDate: string
+    let endDate: string
+    let selectedDate: string
+    const targetDates: string[] = []
+
+    if (hasExplicitRange && params.startDate) {
+      startDate = params.startDate
+      const rawEnd = params.endDate ?? params.startDate
+      const clampedSpan = Math.min(30, Math.max(0, daysBetween(startDate, rawEnd)))
+      endDate = addDays(startDate, clampedSpan)
+      selectedDate = params.selectedDate ?? startDate
+      for (let i = 0; i <= clampedSpan; i++) {
+        targetDates.push(addDays(startDate, i))
+      }
+    } else {
+      selectedDate = params.selectedDate!
+      const radius = Math.min(7, Math.max(0, params.radiusDays ?? 3))
+      startDate = addDays(selectedDate, -radius)
+      endDate = addDays(selectedDate, radius)
+      for (let offset = -radius; offset <= radius; offset++) {
+        targetDates.push(addDays(selectedDate, offset))
+      }
+    }
+
     const staleAfterHours = params.staleAfterHours ?? DEFAULT_STALE_AFTER_HOURS
 
     const filterParams: SearchFilterParams = {
@@ -1309,8 +1333,7 @@ export class FlightplanDb {
     }
 
     const days: RibbonDayItem[] = []
-    for (let offset = -radius; offset <= radius; offset++) {
-      const date = addDays(params.selectedDate, offset)
+    for (const date of targetDates) {
       const dayAwards = awardsByDate.get(date) ?? []
       const dayCoverage = (coverage[date] ?? []).filter((c) => c.direction === 'outbound')
 
@@ -1433,7 +1456,7 @@ export class FlightplanDb {
 
       days.push({
         date,
-        isSelected: date === params.selectedDate,
+        isSelected: date === selectedDate,
         lowestMileage,
         lowestFees,
         lowestCabin,
@@ -1450,7 +1473,9 @@ export class FlightplanDb {
       toCity: dests[0] ?? params.toCity.toUpperCase(),
       fromCities: origins,
       toCities: dests,
-      selectedDate: params.selectedDate,
+      selectedDate,
+      startDate,
+      endDate,
       cabin: params.cabin ?? null,
       quantity: params.quantity,
       days

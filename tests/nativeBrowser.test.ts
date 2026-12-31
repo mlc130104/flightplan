@@ -152,13 +152,27 @@ describe('Native Chrome CDP Launcher Helper', () => {
 
     it('detects POSIX Chromium SingletonLock symlinks for live browser PIDs and ignores stale symlinks', () => {
       const dir = makeTempProfileDir()
-      fs.symlinkSync('mac-host.local-42424', path.join(dir, 'SingletonLock'))
+      let useInjectedReader = false
+      try {
+        fs.symlinkSync('mac-host.local-42424', path.join(dir, 'SingletonLock'))
+      } catch (err) {
+        // Non-elevated Windows environments without Developer Mode reject fs.symlinkSync with EPERM
+        if ((err as NodeJS.ErrnoException)?.code === 'EPERM') {
+          useInjectedReader = true
+        } else {
+          throw err
+        }
+      }
+      const readerOpt = useInjectedReader
+        ? { readSingletonLockTarget: () => 'mac-host.local-42424' }
+        : {}
 
       const liveStatus = inspectProfileLock(dir, {
         platform: 'darwin',
         currentHostname: 'mac-host.local',
         currentPid: 11111,
-        isPidAliveFn: (pid) => pid === 42424
+        isPidAliveFn: (pid) => pid === 42424,
+        ...readerOpt
       })
       expect(liveStatus).toEqual({
         locked: true,
@@ -171,7 +185,8 @@ describe('Native Chrome CDP Launcher Helper', () => {
           platform: 'darwin',
           currentHostname: 'mac-host.local',
           currentPid: 11111,
-          isPidAliveFn: (pid) => pid === 42424
+          isPidAliveFn: (pid) => pid === 42424,
+          ...readerOpt
         })
       ).toThrow(ProfileLockedError)
 
@@ -180,7 +195,8 @@ describe('Native Chrome CDP Launcher Helper', () => {
         platform: 'darwin',
         currentHostname: 'mac-host.local',
         currentPid: 11111,
-        isPidAliveFn: () => false
+        isPidAliveFn: () => false,
+        ...readerOpt
       })
       staleLease.release()
     })

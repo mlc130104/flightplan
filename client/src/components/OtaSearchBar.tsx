@@ -13,26 +13,27 @@ import {
 import { useState } from 'react'
 
 import { getEngineTheme } from '../lib/engineTheme'
-import { addDaysIso, CABIN_LABELS } from '../lib/ota'
+import { addDaysIso, CABIN_LABELS, diffDaysIso, MAX_SCAN_RANGE_DAYS } from '../lib/ota'
 import type {
   AccountStatusSummary,
   AppConfig,
   Cabin,
   DbStats,
   EngineConfigSummary,
-  FlexDaysOption,
   LiveBatchPlanPreview,
   LiveSearchJob,
   OtaViewMode,
   RouteStatRow,
+  ScanRangeSpanPreset,
   SearchFilters
 } from '../types'
 import { MultiAirportChipInput } from './MultiAirportChipInput'
 
 interface OtaSearchBarProps {
   filters: SearchFilters
-  departDate: string
-  flexDays: FlexDaysOption
+  scanStartDate: string
+  scanEndDate: string
+  rangeClampedNotice?: boolean
   forceRefresh: boolean
   livePlan: LiveBatchPlanPreview | null
   primaryCabin: Cabin
@@ -44,8 +45,10 @@ interface OtaSearchBarProps {
   liveMutedByEngine: Record<string, boolean>
   activeJobs: LiveSearchJob[]
   onUpdateFilters: (patch: Partial<SearchFilters>) => void
-  onSelectDepartDate: (nextDate: string) => void
-  onSelectFlexDays: (nextFlex: FlexDaysOption) => void
+  onSelectScanStartDate: (nextStart: string) => void
+  onSelectScanEndDate: (nextEnd: string) => void
+  onShiftScanRange: (deltaDays: number) => void
+  onSelectScanSpanPreset: (days: ScanRangeSpanPreset) => void
   onToggleForceRefresh: (force: boolean) => void
   onSelectPrimaryCabin: (cabin: Cabin) => void
   onSwapRoute: () => void
@@ -57,18 +60,19 @@ interface OtaSearchBarProps {
 }
 
 const PRIMARY_CABIN_OPTIONS: Cabin[] = ['economy', 'premium', 'business', 'first']
-const FLEX_OPTIONS: Array<{ value: FlexDaysOption; label: string }> = [
-  { value: 0, label: 'Exact' },
-  { value: 1, label: '±1d' },
-  { value: 2, label: '±2d' },
-  { value: 3, label: '±3d' },
-  { value: 7, label: '±7d' }
+const SCAN_SPAN_PRESETS: Array<{ value: ScanRangeSpanPreset; label: string }> = [
+  { value: 1, label: '1d' },
+  { value: 3, label: '3d' },
+  { value: 5, label: '5d' },
+  { value: 7, label: '7d' },
+  { value: 14, label: '14d' }
 ]
 
 export function OtaSearchBar({
   filters,
-  departDate,
-  flexDays,
+  scanStartDate,
+  scanEndDate,
+  rangeClampedNotice = false,
   forceRefresh,
   livePlan,
   primaryCabin,
@@ -80,8 +84,10 @@ export function OtaSearchBar({
   liveMutedByEngine,
   activeJobs,
   onUpdateFilters,
-  onSelectDepartDate,
-  onSelectFlexDays,
+  onSelectScanStartDate,
+  onSelectScanEndDate,
+  onShiftScanRange,
+  onSelectScanSpanPreset,
   onToggleForceRefresh,
   onSelectPrimaryCabin,
   onSwapRoute,
@@ -95,6 +101,8 @@ export function OtaSearchBar({
 
   const engineList = orderedEngines ?? config?.engines ?? []
   const freshnessTtlHours = config?.defaults?.search.freshnessTtlHours ?? 6
+  const scanDayCount = Math.max(1, diffDaysIso(scanStartDate, scanEndDate) + 1)
+  const maxEndForStart = addDaysIso(scanStartDate, MAX_SCAN_RANGE_DAYS - 1)
   const allEngineIds = engineList.map((e) => e.id.toUpperCase())
   const activeEngineIds =
     filters.selectedEngines.length > 0
@@ -281,81 +289,113 @@ export function OtaSearchBar({
         />
       </div>
 
-      {/* Row 3: Anchor Date + +-Flex Days + Cabin (Lowest First) + Pax + Smart Delta Fetch Live CTA */}
+      {/* Row 3: Target Scan Range (Start -> End) + Cabin (Lowest First) + Pax + Smart Delta Fetch Live CTA */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end pt-2 border-t border-slate-800/70">
-        {/* Anchor Date */}
-        <div className="lg:col-span-3">
-          <label
-            htmlFor="ota-depart-date"
-            className="block text-[11px] font-medium uppercase tracking-wider text-slate-400 mb-1"
-          >
-            One-Way Anchor Date
-          </label>
-          <div className="flex items-center gap-1">
+        {/* Target Scan Range (Start -> End + Quick Span Presets) */}
+        <div className="lg:col-span-6 space-y-1">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1.5">
+              <label
+                htmlFor="ota-scan-start"
+                className="text-[11px] font-medium uppercase tracking-wider text-slate-400"
+              >
+                Target Scan Range
+              </label>
+              <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/35 text-[10px] font-mono font-semibold text-sky-200">
+                {scanDayCount} {scanDayCount === 1 ? 'day' : 'days'}
+              </span>
+              {rangeClampedNotice && (
+                <span className="text-[10px] text-amber-300">
+                  Max {MAX_SCAN_RANGE_DAYS}d
+                </span>
+              )}
+            </div>
+
+            <div
+              className="inline-flex rounded-md border border-slate-800 bg-slate-950 p-0.5 text-[11px]"
+              role="group"
+              aria-label="Target scan range quick span"
+            >
+              {SCAN_SPAN_PRESETS.map((opt) => {
+                const active = scanDayCount === opt.value
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => {
+                      setConfirmingLargeBatch(false)
+                      onSelectScanSpanPreset(opt.value)
+                    }}
+                    aria-pressed={active}
+                    className={`px-2 py-0.5 rounded font-semibold transition cursor-pointer ${
+                      active
+                        ? 'bg-sky-500 text-slate-950'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => onSelectDepartDate(addDaysIso(departDate, -1))}
-              className="h-[38px] px-2 rounded-lg border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-300 transition cursor-pointer"
-              title="Previous day"
-              aria-label="Previous day"
+              onClick={() => {
+                setConfirmingLargeBatch(false)
+                onShiftScanRange(-1)
+              }}
+              className="h-[38px] px-2 rounded-lg border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-300 transition cursor-pointer shrink-0"
+              title="Shift entire scan range back 1 day"
+              aria-label="Shift scan range back 1 day"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
             <input
-              id="ota-depart-date"
+              id="ota-scan-start"
               type="date"
-              value={departDate}
+              aria-label="Target scan start date"
+              value={scanStartDate}
               onChange={(e) => {
                 if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) {
                   setConfirmingLargeBatch(false)
-                  onSelectDepartDate(e.target.value)
+                  onSelectScanStartDate(e.target.value)
+                }
+              }}
+              className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-sm font-medium text-slate-100 focus:border-sky-500 focus:outline-none"
+            />
+            <span className="text-slate-500 text-xs font-semibold shrink-0" aria-hidden="true">
+              →
+            </span>
+            <input
+              id="ota-scan-end"
+              type="date"
+              aria-label="Target scan end date"
+              min={scanStartDate}
+              max={maxEndForStart}
+              value={scanEndDate}
+              onChange={(e) => {
+                if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) {
+                  setConfirmingLargeBatch(false)
+                  onSelectScanEndDate(e.target.value)
                 }
               }}
               className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-sm font-medium text-slate-100 focus:border-sky-500 focus:outline-none"
             />
             <button
               type="button"
-              onClick={() => onSelectDepartDate(addDaysIso(departDate, 1))}
-              className="h-[38px] px-2 rounded-lg border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-300 transition cursor-pointer"
-              title="Next day"
-              aria-label="Next day"
+              onClick={() => {
+                setConfirmingLargeBatch(false)
+                onShiftScanRange(1)
+              }}
+              className="h-[38px] px-2 rounded-lg border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-300 transition cursor-pointer shrink-0"
+              title="Shift entire scan range forward 1 day"
+              aria-label="Shift scan range forward 1 day"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
-          </div>
-        </div>
-
-        {/* +- Flex Days Selector */}
-        <div className="lg:col-span-3">
-          <span className="block text-[11px] font-medium uppercase tracking-wider text-slate-400 mb-1">
-            Date Flexibility (± Days)
-          </span>
-          <div
-            className="h-[38px] flex rounded-lg border border-slate-700 bg-slate-950 p-0.5 text-xs"
-            role="group"
-            aria-label="Date flexibility"
-          >
-            {FLEX_OPTIONS.map((opt) => {
-              const active = flexDays === opt.value
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => {
-                    setConfirmingLargeBatch(false)
-                    onSelectFlexDays(opt.value)
-                  }}
-                  aria-pressed={active}
-                  className={`flex-1 rounded-md font-semibold transition cursor-pointer ${
-                    active
-                      ? 'bg-sky-500 text-slate-950'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              )
-            })}
           </div>
         </div>
 
@@ -444,10 +484,11 @@ export function OtaSearchBar({
       </div>
 
       {/* Per-Program Live Burst Plan Preview */}
-      {eligiblePlans.length > 0 && (fromCities.length > 1 || toCities.length > 1 || flexDays > 0) && (
+      {eligiblePlans.length > 0 && (fromCities.length > 1 || toCities.length > 1 || scanDayCount > 1) && (
         <div className="rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
           <span className="text-slate-400">
-            Live burst plan ({flexDays * 2 + 1}d window
+            Live burst plan ({scanDayCount}d scan: {scanStartDate}
+            {scanEndDate > scanStartDate ? ` → ${scanEndDate}` : ''}
             {!forceRefresh ? `, skipping <${freshnessTtlHours}h cached` : ', force-refreshing all'}):
           </span>
           <div className="flex flex-wrap items-center gap-2.5 font-mono">

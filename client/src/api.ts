@@ -100,7 +100,9 @@ export function fetchRibbon(
     toCity: string
     fromCities?: string[]
     toCities?: string[]
-    date: string
+    date?: string
+    startDate?: string
+    endDate?: string
     quantity: number
     cabin?: Cabin | null
     engines?: string[]
@@ -125,9 +127,11 @@ export function fetchRibbon(
     toCity: dests[0],
     fromCities: origs.join(','),
     toCities: dests.join(','),
-    date: params.date,
     quantity: String(params.quantity)
   })
+  if (params.startDate) q.set('startDate', params.startDate)
+  if (params.endDate) q.set('endDate', params.endDate)
+  if (params.date) q.set('date', params.date)
   if (params.cabin) q.set('cabin', params.cabin)
   if (params.engines && params.engines.length > 0) q.set('engine', params.engines.join(','))
   if (params.maxStops !== undefined) q.set('maxStops', String(params.maxStops))
@@ -194,7 +198,9 @@ export interface LiveJobPayload {
   toCity?: string
   fromCities?: string[]
   toCities?: string[]
-  departDate: string
+  departDate?: string
+  startDate?: string
+  endDate?: string
   dates?: string[]
   flexDays?: number
   forceRefresh?: boolean

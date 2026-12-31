@@ -274,6 +274,7 @@ export interface ProfileLockCheckOptions {
   currentHostname?: string
   currentPid?: number
   isPidAliveFn?: (pid: number) => boolean
+  readSingletonLockTarget?: (singletonPath: string) => string | null
 }
 
 export interface ProfileLockStatus {
@@ -393,9 +394,16 @@ export function inspectProfileLock(
   if (platform !== 'win32') {
     const singletonPath = path.join(resolvedDir, 'SingletonLock')
     try {
-      const stat = fs.lstatSync(singletonPath)
-      if (stat.isSymbolicLink()) {
-        const target = fs.readlinkSync(singletonPath)
+      let target: string | null = null
+      if (options.readSingletonLockTarget) {
+        target = options.readSingletonLockTarget(singletonPath)
+      } else {
+        const stat = fs.lstatSync(singletonPath)
+        if (stat.isSymbolicLink()) {
+          target = fs.readlinkSync(singletonPath)
+        }
+      }
+      if (target) {
         const dashIdx = target.lastIndexOf('-')
         if (dashIdx > 0) {
           const lockHost = target.slice(0, dashIdx)

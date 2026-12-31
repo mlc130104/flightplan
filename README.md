@@ -133,23 +133,24 @@ npm --prefix client run dev -- --host 0.0.0.0
   - **Import / Export** button opening the shared data transfer modal.
 - **Attention Banner & OS Notifications:** Whenever a program hits a CAPTCHA, cooldown, WAF block, or expired session, that single program pauses without interrupting other programs, triggers an OS desktop notification (macOS / Linux / Windows + optional webhook), and surfaces a **Resume** action in `AttentionBanner`.
 
-### 2. Multi-Origin / Multi-Destination & One-Way `± Days` Search (`OtaSearchBar`)
+### 2. Multi-Origin / Multi-Destination & Target Scan Range Search (`OtaSearchBar`)
 - **Programs Strip:** Toggle which airline programs are included in cache views and live fetches (single-row swipeable on mobile).
 - **Multi-Airport & Fuzzy City Inputs (`1–4` Origins × `1–4` Destinations):**
   - Search by IATA airport code, city name, or country across 8,798 airports.
   - Pure IATA metro codes (`TYO`, `LON`, `NYC`, `PAR`, `SEL`, `OSA`, etc.) expand automatically in SQLite and are compressed or expanded per airline during live scraping based on each engine's empirically verified `supportedMetros` whitelist.
   - Cities with colliding IATA airport/city codes (`Shanghai -> PVG+SHA`, `Taipei -> TPE+TSA`, `Bangkok -> BKK+DMK`, `Bay Area -> SFO+OAK+SJC`, `Los Angeles -> LAX+SNA+BUR+ONT`, `Greater Bay -> HKG+MFM+CAN`) insert explicit airport chips so airports are never silently dropped.
   - **Swap `⇄`** reverses all origin and destination chips in one click for return-leg hunting.
-- **One-Way Anchor Date & Flexibility (`± Days`):** Step dates with `<` / `>`, pick `Exact`, `±1d`, `±2d`, `±3d`, or `±7d`, choose target **Cabin** (ordered lowest → highest: `Economy → Prem. Economy → Business → First`) and **Pax (`1–9`)**.
+- **Target Scan Range (`Scan Start → Scan End`, up to `31` days):** Pick any exact 1-to-31 day inclusive travel window (matching CLI `-s` / `-e`), use quick span presets (`1d`, `3d`, `5d`, `7d`, `14d`) or `<` / `>` range shifters, choose target **Cabin** (ordered lowest → highest: `Economy → Prem. Economy → Business → First`) and **Pax (`1–9`)**.
 - **Smart Delta-Only `Fetch Live`:**
   - **Skip cached (`<6h`)** is enabled by default (aligned with CLI `--ttl-hours 6`), skipping `(engine, origin, destination, date)` cells checked within the last 6 hours; uncheck to force-refresh.
+  - Scans sequentially in chronological order (`Scan Start → Scan End`) per route pair to maximize airline in-page date stepping (`CX` `upsell`, `NH` `±1d` arrow `modify()`, `AS` `__data.json`, `BA` `TabSelection`).
   - Shows a live per-program burst preview (`willRunNow / quotaRemaining`, skipped cached count, and any metro compression).
   - Prompts for confirmation if a single program would exceed **15 uncached queries**.
   - If a batch exceeds an airline's remaining 20-minute burst limit, excess cells pause cleanly (`paused_cooldown`) so you can click **Continue Remaining** manually after cooldown — never running unattended background scrapes.
-- **Cached Routes Bar:** Quick-jump chips to any previously scraped route in SQLite.
+- **Cached Routes Bar:** Quick-jump chips to any previously scraped route in SQLite (auto-setting the Target Scan Range to that route's cached dates, capped at 31 days).
 
-### 3. Date Window Ribbon & 12-Month Calendar Dual View
-- **Date Window Ribbon (`SevenDayRibbon`):** Shows lowest cached mileage and coverage state across the selected date window (`±3d` minimum or active `± Days`), lets you filter to a single day (or view **All Window Days**), and offers 1-click **`Fetch ±1d Live`** / **`Fetch ±3d Live`** sequential date stepping (reusing airline in-page date arrows / `upsell` endpoints).
+### 3. Target Scan Strip & 12-Month Calendar Dual View
+- **Target Scan Strip / Context Ribbon (`SevenDayRibbon`):** For multi-day ranges (`2–31d`), displays every day in `[Scan Start → Scan End]` with lowest cached mileage and coverage state so you can narrow down to one day or click **Show All N Days**; for single-day ranges (`1d`), displays a **7-Day Context Ribbon** (`±3d`) with `Fetch ±1d Live` / `Fetch ±3d Live` quick-step buttons.
 - **12-Month Calendar (`MultiMonthGrid`):** Switch via the **12-Month Calendar** tab to inspect untruncated per-day coverage (`available`, `checked-empty`, `failed`, `stale`, `unchecked`) across a rolling 12-month window. Clicking any date jumps straight back into **Flight List** on that date.
 
 ### 4. Grouped vs. Per-Program Flight Cards & Filtering

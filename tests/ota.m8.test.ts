@@ -610,4 +610,169 @@ describe('Milestone 8 — Per-Engine Metros, Multi-O/D +-Days Queue, Schema v3 &
       db.close()
     }
   })
+
+  it('supports explicit Target Scan Range (startDate -> endDate up to 31d) on /api/ribbon and chronological burst execution on /api/live/jobs', async () => {
+    const db = new FlightplanDb(':memory:')
+    const profileRoot = makeTempDir()
+    const nhDir = path.join(profileRoot, 'nh')
+    fs.mkdirSync(nhDir, { recursive: true })
+    fs.writeFileSync(path.join(nhDir, 'Cookies'), 'ok')
+
+    const executedDates: string[] = []
+    let nhQuotaRemaining = 5
+
+    const makeHandle = (id: string): ManagedEngineHandle => ({
+      id,
+      page: null,
+      initialize: async () => {},
+      isLoggedIn: async () => true,
+      gotoHomeOrSearch: async () => {},
+      getQuotaStatus: (): BurstQuotaStatus => ({
+        limit: 5,
+        used: 5 - nhQuotaRemaining,
+        remaining: nhQuotaRemaining,
+        windowMs: 20 * 60_000,
+        resetAt: null
+      }),
+      close: async () => {},
+      search: async (input: Query | QueryParams) => {
+        const q = input instanceof Query ? input : new Query(input)
+        executedDates.push(q.departDate)
+        nhQuotaRemaining = Math.max(0, nhQuotaRemaining - 1)
+        const res = new Results(id, q, null)
+        await delay(5)
+        await res.saveJSON('results', { noFlights: true, pageBom: [] })
+        return res
+      }
+    })
+
+    const stubNotifier = { notify: async () => {} } as unknown as SystemNotifier
+    const accounts = new AccountSessionManager({
+      profileDirResolver: (id) => path.join(profileRoot, id.toLowerCase()),
+      notifier: stubNotifier,
+      engineFactory: makeHandle
+    })
+    const liveQueue = new LiveSearchQueue(db, accounts, { dataDir: null })
+    const app = createApp(db, { accounts, liveQueue })
+
+    try {
+      // 1. /api/ribbon accepts explicit asymmetric startDate -> endDate (10 days)
+      const ribbonRes = await request(app).get('/api/ribbon').query({
+        fromCity: 'HKG',
+        toCity: 'TYO',
+        startDate: '2027-06-01',
+        endDate: '2027-06-10',
+        quantity: 1
+      })
+      expect(ribbonRes.status).toBe(200)
+      expect(ribbonRes.body.startDate).toBe('2027-06-01')
+      expect(ribbonRes.body.endDate).toBe('2027-06-10')
+      expect(ribbonRes.body.days).toHaveLength(10)
+      expect(ribbonRes.body.days[0].date).toBe('2027-06-01')
+      expect(ribbonRes.body.days[9].date).toBe('2027-06-10')
+
+      // Rejects invalid >31d range and inverted range
+      const tooWideRibbon = await request(app).get('/api/ribbon').query({
+        fromCity: 'HKG',
+        toCity: 'TYO',
+        startDate: '2027-06-01',
+        endDate: '2027-07-05',
+        quantity: 1
+      })
+      expect(tooWideRibbon.status).toBe(400)
+
+      const invertedRibbon = await request(app).get('/api/ribbon').query({
+        fromCity: 'HKG',
+        toCity: 'TYO',
+        startDate: '2027-06-10',
+        endDate: '2027-06-01',
+        quantity: 1
+      })
+      expect(invertedRibbon.status).toBe(400)
+
+      // 2. Preview & enqueue explicit Target Scan Range (2027-06-01 -> 2027-06-07, 7 days)
+      // NH runs chronologically from Start -> End (Jun 1..Jun 5), pausing Jun 6..Jun 7!
+      const previewRes = await request(app).post('/api/live/jobs/preview').send({
+        mode: 'step_dates',
+        fromCities: ['HKG'],
+        toCities: ['TYO'],
+        startDate: '2027-06-01',
+        endDate: '2027-06-07',
+        forceRefresh: false,
+        cabin: 'economy',
+        quantity: 1,
+        engines: ['NH']
+      })
+      expect(previewRes.status).toBe(200)
+      expect(previewRes.body.plan.startDate).toBe('2027-06-01')
+      expect(previewRes.body.plan.endDate).toBe('2027-06-07')
+      expect(previewRes.body.plan.dates).toHaveLength(7)
+      expect(previewRes.body.plan.engines[0].willRunNow).toBe(5)
+      expect(previewRes.body.plan.engines[0].willPauseForCooldown).toBe(2)
+
+      // Reject >31d range on /api/live/jobs/preview
+      const tooWideJob = await request(app).post('/api/live/jobs/preview').send({
+        mode: 'step_dates',
+        fromCities: ['HKG'],
+        toCities: ['TYO'],
+        startDate: '2027-06-01',
+        endDate: '2027-07-10',
+        cabin: 'economy',
+        quantity: 1,
+        engines: ['NH']
+      })
+      expect(tooWideJob.status).toBe(400)
+
+      const enqueueRes = await request(app).post('/api/live/jobs').send({
+        mode: 'step_dates',
+        fromCities: ['HKG'],
+        toCities: ['TYO'],
+        startDate: '2027-06-01',
+        endDate: '2027-06-07',
+        forceRefresh: false,
+        cabin: 'economy',
+        quantity: 1,
+        engines: ['NH']
+      })
+      expect(enqueueRes.status).toBe(202)
+      const jobId = enqueueRes.body.job.id as string
+
+      for (let i = 0; i < 40; i++) {
+        const check = await request(app).get('/api/live/jobs')
+        const j = check.body.jobs.find((x: { id: string }) => x.id === jobId)
+        if (j.status === 'paused_cooldown') break
+        await delay(15)
+      }
+
+      // Strictly chronological from Scan Start -> Scan End!
+      expect(executedDates).toEqual([
+        '2027-06-01',
+        '2027-06-02',
+        '2027-06-03',
+        '2027-06-04',
+        '2027-06-05'
+      ])
+
+      nhQuotaRemaining = 5
+      await request(app).post(`/api/live/jobs/${jobId}/continue`)
+      for (let i = 0; i < 30; i++) {
+        const check = await request(app).get('/api/live/jobs')
+        const j = check.body.jobs.find((x: { id: string }) => x.id === jobId)
+        if (j.status === 'completed') break
+        await delay(15)
+      }
+      expect(executedDates).toEqual([
+        '2027-06-01',
+        '2027-06-02',
+        '2027-06-03',
+        '2027-06-04',
+        '2027-06-05',
+        '2027-06-06',
+        '2027-06-07'
+      ])
+    } finally {
+      await accounts.closeAll()
+      db.close()
+    }
+  })
 })
